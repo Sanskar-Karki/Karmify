@@ -3,16 +3,17 @@
 // The add / edit product form, shared by the catalog and a product's own page.
 
 import React, { useMemo, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Eye, EyeOff, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { saveProduct, saveSupplier } from "@/app/actions";
+import { saveProduct, saveSupplier, verifyOwnerPassword } from "@/app/actions";
 import { Dropdown } from "@/components/shared/Dropdown";
 import { Modal } from "@/components/shared/Modal";
 import { Button } from "@/components/shared/Button";
+import { OwnerPasswordDialog } from "@/components/shared/OwnerPasswordDialog";
 import { mutate } from "@/lib/mutate";
 import { SHOP_BRAND, productShop } from "@/lib/shop";
 import type { Product } from "@/lib/types";
-import { useOwnerUnlocked } from "@/lib/ownerLock";
+import { readOwnerUntil, useOwnerUnlocked } from "@/lib/ownerLock";
 
 type ProductForm = {
   name: string; sku: string; barcode: string; description: string; brand: string;
@@ -134,10 +135,13 @@ function initialFor(target: EditorTarget, categories: Props["categories"], suppl
 
 function Editor({ target, categories, suppliers, currentStock, onClose, onSaved, onSuppliersChanged }: Props & { target: EditorTarget }) {
   const editingId = target.mode === "edit" ? target.product.id : null;
-  // Cost price is the owner's (Dashboard unlocked on this device); staff never see it, and a save keeps it as it was.
+  // Cost price is owner-only and hidden in the editor until the owner password is entered.
   const owner = useOwnerUnlocked();
+  const ownerUntil = owner ? readOwnerUntil() : null;
   const [initial] = useState(() => initialFor(target, categories, suppliers, currentStock));
   const [form, setForm] = useState<ProductForm>(initial.form);
+  const [costRevealedUntil, setCostRevealedUntil] = useState<number | null>(null);
+  const [askingForCostUntil, setAskingForCostUntil] = useState<number | null>(null);
   const [variantRows, setVariantRows] = useState<VariantRow[]>(initial.rows);
   const [sizesText, setSizesText] = useState("");
   const [colorsText, setColorsText] = useState("");
@@ -151,6 +155,8 @@ function Editor({ target, categories, suppliers, currentStock, onClose, onSaved,
   const formIsDirty = JSON.stringify({ form, variantRows }) !== JSON.stringify({ form: initial.form, variantRows: initial.rows });
   const variantTotal = variantRows.reduce((sum, v) => sum + (Number(v.quantity) || 0), 0);
   const hasVariants = variantRows.length > 0;
+  const costVisible = ownerUntil !== null && costRevealedUntil === ownerUntil;
+  const askingForCost = ownerUntil !== null && askingForCostUntil === ownerUntil;
 
   async function handleSave() {
     const missing: string[] = [];
@@ -171,7 +177,7 @@ function Editor({ target, categories, suppliers, currentStock, onClose, onSaved,
 
     const supplierId = form.supplierId || suppliers[0]?.id || "";
 
-    if (form.costPrice > 0 && form.sellingPrice < form.costPrice) {
+    if (costVisible && form.costPrice > 0 && form.sellingPrice < form.costPrice) {
       toast.warning("Selling price is below cost. Saving anyway.", { id: "below-cost" });
     }
 
@@ -242,6 +248,7 @@ function Editor({ target, categories, suppliers, currentStock, onClose, onSaved,
     setVariantRows(current => current.map((row, i) => (i === index ? { ...row, ...patch } : row)));
 
   return (
+    <>
     <Modal
       open
       onClose={() => onClose()}
@@ -340,23 +347,53 @@ function Editor({ target, categories, suppliers, currentStock, onClose, onSaved,
               <p className="text-[11px] text-muted-foreground">Who makes or supplies this product. Full supplier details are in Settings.</p>
             </div>
 
-            {/* Cost price: optional (staff adding a product may not know it), and only the owner sees it. */}
+            {/* Cost price stays hidden until the owner enters the Dashboard and Analytics password. */}
             {owner && (
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-muted-foreground">Cost Price (Rs.) <span className="font-normal">· optional</span></label>
-              <input
-                type="number"
-                inputMode="decimal"
-                min={0}
-                step="0.01"
-                aria-label="Cost Price"
-                placeholder="0.00"
-                value={form.costPrice || ""}
-                onChange={e => setForm(f => ({ ...f, costPrice: Math.max(0, parseFloat(e.target.value) || 0) }))}
-                className="w-full px-3 py-2.5 rounded-xl border border-border/60 bg-background text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-primary/40  focus:border-primary/30 transition-all hover:border-border/80"
-              />
-              <p className="text-[11px] text-muted-foreground">Leave empty if you don&apos;t know it yet; add it later to see the margin.</p>
-            </div>
+              <div className="space-y-1.5">
+                {costVisible ? (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="product-cost-price" className="text-xs font-semibold text-muted-foreground">
+                        Cost Price (Rs.) <span className="font-normal">· optional</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setCostRevealedUntil(null)}
+                        aria-label="Hide cost price"
+                        title="Hide cost price"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        <Eye size={14} />
+                      </button>
+                    </div>
+                    <input
+                      id="product-cost-price"
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      step="0.01"
+                      aria-label="Cost Price"
+                      placeholder="0.00"
+                      value={form.costPrice || ""}
+                      onChange={e => setForm(f => ({ ...f, costPrice: Math.max(0, parseFloat(e.target.value) || 0) }))}
+                      className="w-full px-3 py-2.5 rounded-xl border border-border/60 bg-background text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary/30 transition-all hover:border-border/80"
+                    />
+                    <p className="text-[11px] text-muted-foreground">Leave empty if you don&apos;t know it yet; add it later to see the margin.</p>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (ownerUntil !== null) setAskingForCostUntil(ownerUntil);
+                    }}
+                    aria-label="Reveal cost price"
+                    title="Reveal cost price"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-2 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    <EyeOff size={14} /> Show cost price
+                  </button>
+                )}
+              </div>
             )}
 
             <div className="space-y-1.5">
@@ -502,5 +539,15 @@ function Editor({ target, categories, suppliers, currentStock, onClose, onSaved,
           </div>
         </div>
     </Modal>
+    <OwnerPasswordDialog
+      open={askingForCost}
+      onClose={() => setAskingForCostUntil(null)}
+      onVerified={() => {
+        if (ownerUntil !== null) setCostRevealedUntil(ownerUntil);
+      }}
+      verify={verifyOwnerPassword}
+      title="Reveal cost price"
+    />
+    </>
   );
 }

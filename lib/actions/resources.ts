@@ -1,9 +1,12 @@
 "use server";
 
+import { cookies } from "next/headers";
 import * as queries from "@/lib/queries";
 import { requireTenant } from "@/lib/tenant";
 import { guarded } from "@/lib/actions/result";
 import type { ResourceBatch, ResourceKey } from "@/lib/types";
+import { OWNER_COOKIE } from "@/lib/ownerPaths";
+import { verifyOwnerToken } from "@/lib/ownerAccess";
 
 const LOADERS = {
   products: queries.getProducts,
@@ -33,7 +36,12 @@ export async function loadResources(keys: ResourceKey[]): Promise<ResourceBatch>
   }
   const { storeId } = tenant.data;
 
-  const settled = await Promise.allSettled(known.map(key => LOADERS[key](storeId)));
+  const includeCostPrice = known.includes("products")
+    ? Boolean(await verifyOwnerToken((await cookies()).get(OWNER_COOKIE)?.value))
+    : false;
+  const settled = await Promise.allSettled(known.map(key =>
+    key === "products" ? queries.getProducts(storeId, includeCostPrice) : LOADERS[key](storeId)
+  ));
 
   return Object.fromEntries(
     known.map((key, i) => {

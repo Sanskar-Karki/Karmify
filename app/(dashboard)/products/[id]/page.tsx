@@ -11,7 +11,7 @@ import {
 import { adjustStock, getProductHistory, setVariantStock } from "@/app/actions";
 import { ProductEditor } from "@/components/products/ProductEditor";
 import { mutate } from "@/lib/mutate";
-import { CostMargin } from "@/components/products/CostMargin";
+import { CostMarginReveal } from "@/components/products/CostMarginReveal";
 import { cn, formatNPR } from "@/lib/utils";
 import { useResources } from "@/lib/useResources";
 import { resources } from "@/lib/resources";
@@ -194,7 +194,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
             </div>
             <p className="mt-2 text-sm">
               <span className="font-black">{formatNPR(product.sellingPrice)}</span>
-              <span className="text-[12px] text-muted-foreground"><CostMargin cost={product.costPrice} price={product.sellingPrice} prefix=" · " /></span>
+              <CostMarginReveal productId={product.id} />
             </p>
           </div>
         </div>

@@ -8,7 +8,13 @@ import { isOwnerPath, LOCKED_HOME, OWNER_COOKIE, OWNER_HINT_COOKIE } from '@/lib
 const isPublicRoute = createRouteMatcher(['/', '/sign-in(.*)', '/sign-up(.*)', '/__clerk(.*)'])
 
 // Other servers call these with no login, and each route checks its own secret.
-const isServerToServer = createRouteMatcher(['/api/upaya/webhook/(.*)', '/api/website-orders', '/api/website-products', '/api/cron/sheets-backup'])
+const isServerToServer = createRouteMatcher([
+  '/api/upaya/webhook/(.*)',
+  '/api/website-orders',
+  '/api/website-products',
+  '/api/cron/sheets-backup',
+  '/api/cron/future-orders',
+])
 
 export default clerkMiddleware(async (auth, request) => {
   if (isServerToServer(request)) return NextResponse.next()

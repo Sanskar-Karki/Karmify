@@ -6,7 +6,8 @@ import type { SaleInput } from "@/lib/actions/sales";
 //   scheduled  In stock, but the customer wants it sent on a later date: all of its
 //              stock is set aside when it's saved.
 // Set-aside units are out of stock, so nobody else can buy them meanwhile.
-// Neither is a sale until "Move to orders", so neither counts in revenue or Analytics.
+// Neither is a sale until it is moved to orders. Scheduled orders move automatically
+// at 00:00 Nepal time on their send date; either kind can also be moved manually.
 
 export type FutureKind = "restock" | "scheduled";
 export type FutureMode = "walkin" | "delivery" | "pr";

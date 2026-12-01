@@ -26,7 +26,6 @@ import { Button } from "@/components/shared/Button";
 import { mutate } from "@/lib/mutate";
 import { useUrlState } from "@/lib/useUrlState";
 import type { Product } from "@/lib/types";
-import { CostMargin } from "@/components/products/CostMargin";
 import { SHOP_BRAND, useShop } from "@/lib/shop";
 import { summarizeVariants, variantCountLabel } from "@/components/shared/VariantStock";
 import { StockTableEditor } from "@/components/products/StockTableEditor";
@@ -379,10 +378,7 @@ export default function ProductsPage() {
                           <div className="mt-2 flex items-end justify-between gap-2 md:hidden">
                             <div className="min-w-0">
                               <p className="text-sm font-bold text-foreground">{formatNPR(p.sellingPrice)}</p>
-                              <p className="text-[11px] text-muted-foreground">
-                                <CostMargin cost={p.costPrice} price={p.sellingPrice} marginWord={false} />
-                                {p.status !== "active" && <span className="ml-1.5 rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-zinc-500 dark:bg-zinc-800">{p.status}</span>}
-                              </p>
+                              {p.status !== "active" && <p className="text-[11px] text-muted-foreground"><span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-zinc-500 dark:bg-zinc-800">{p.status}</span></p>}
                             </div>
                             <div className="flex shrink-0 items-center gap-1">
                               <button type="button" onClick={() => setRestockTarget(p)} aria-label={`Restock ${p.name}`} className="flex h-9 w-9 items-center justify-center rounded-lg border border-border text-muted-foreground active:scale-95">
@@ -407,7 +403,6 @@ export default function ProductsPage() {
                     </td>
                     <td className="px-4 py-4 text-right hidden md:table-cell">
                       <p className="font-bold text-foreground">{formatNPR(p.sellingPrice)}</p>
-                      <p className="text-[11px] text-muted-foreground"><CostMargin cost={p.costPrice} price={p.sellingPrice} /></p>
                     </td>
                     <td className="px-4 py-4 text-right hidden md:table-cell">
                       <div className="flex flex-col items-end gap-1">

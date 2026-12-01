@@ -1,8 +1,9 @@
 "use server";
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import { db } from "@/lib/db";
 import { MovementType, PaymentMethod, PaymentStatus, DeliveryStatus } from "@prisma/client";
-import { requireTenant } from "@/lib/tenant";
+import { requireTenant, type Tenant } from "@/lib/tenant";
 import { documentStem, getDefaultWarehouseIdFor, lockDocumentNumbering, logActivity, nextDocumentNumber } from "@/lib/actions/helpers";
 import { guarded, retryOnUniqueConflict, UserError } from "@/lib/actions/result";
 import { altPhoneProblem, cleanAltPhone, customerIdentityKey, findOrCreateCustomerId, nameProblem, phoneProblem } from "@/lib/customerIdentity";
@@ -12,7 +13,7 @@ import { deletedOrderDetails, WEBSITE_ORDER_DELETED } from "@/lib/websiteOrders"
 import { formatNPR } from "@/lib/utils";
 import { courierEnabledFor } from "@/lib/courierSync";
 import { instantCourierLabel, isInstantCourier } from "@/lib/orders";
-import { sameLines, setAsideByLine, type FutureOrderData } from "@/lib/futureOrders";
+import { futureKindOf, isYmd, nepalToday, sameLines, setAsideByLine, type FutureOrderData } from "@/lib/futureOrders";
 import { openExchangeUnits, ORDER_LEDGER_TYPES, returnOrderLines, takeStock, type StockLine } from "@/lib/stockOut";
 import { creditFor, exchangeableUnits, exchangeLineName, exchangeOf, unitCredits, type SaleExchange } from "@/lib/exchange";
 import { revalidatePath } from "next/cache";
@@ -671,7 +672,7 @@ export type SaleInput = {
   customerId?: string | null;
 };
 
-export async function createSale(data: SaleInput & {
+type SaleCreationInput = SaleInput & {
   /** A future order being sent now: it's removed in the same step, so it can't become two orders. */
   futureOrderId?: string;
   /**
@@ -681,8 +682,54 @@ export async function createSale(data: SaleInput & {
    * a delivery waits for staff to tick them received.
    */
   exchangeOf?: { saleId: string; items: { itemId: string; quantity: number }[] };
-}) {
+};
+
+export async function createSale(data: SaleCreationInput) {
   return guarded("Could not complete this sale. Nothing was charged or deducted.", async () => {
+    return createSaleForTenant(data, await requireTenant());
+  });
+}
+
+/**
+ * The protected daily job uses this entry point; it can only send a future order
+ * whose scheduled date is due, and uses that store's owner for stock history.
+ */
+export async function createScheduledFutureSale(id: string, cronSecret: string) {
+  return guarded("Could not send this scheduled order.", async () => {
+    const expected = process.env.CRON_SECRET;
+    if (!expected || !cronSecret || !timingSafeEqual(
+      createHash("sha256").update(cronSecret).digest(),
+      createHash("sha256").update(expected).digest()
+    )) {
+      throw new UserError("Unauthorized.");
+    }
+
+    const row = await db.futureOrder.findUnique({
+      where: { id },
+      select: { id: true, storeId: true, data: true },
+    });
+    if (!row) throw new UserError("This future order was already moved to the orders or deleted.");
+    const saved = row.data as unknown as FutureOrderData;
+    const today = nepalToday();
+    if (futureKindOf(saved) !== "scheduled" || !isYmd(saved.sendOn) || saved.sendOn > today) {
+      throw new UserError("This scheduled order is not due yet.");
+    }
+
+    const store = await db.store.findUnique({
+      where: { id: row.storeId },
+      select: { id: true, name: true, ownerId: true },
+    });
+    if (!store) throw new UserError("The store for this scheduled order no longer exists.");
+
+    return createSaleForTenant(
+      { ...saved.sale, futureOrderId: row.id },
+      { userId: store.ownerId, storeId: store.id, storeName: store.name },
+      today
+    );
+  });
+}
+
+async function createSaleForTenant(data: SaleCreationInput, tenant: Tenant, scheduledThrough?: string) {
     const pr = data.pr === true;
     if (data.exchangeOf) {
       const lines = data.exchangeOf.items;
@@ -722,7 +769,6 @@ export async function createSale(data: SaleInput & {
       throw new UserError("One of the cart items has an invalid quantity or price.");
     }
 
-    const tenant = await requireTenant();
     const storeId = tenant.storeId;
     // A delivery goes with Upaya, which needs the hub location, whether it's booked now or later.
     // (A future order being moved in keeps whatever it was saved with.)
@@ -761,6 +807,11 @@ export async function createSale(data: SaleInput & {
         const removed = future ? await tx.futureOrder.deleteMany({ where: { id: data.futureOrderId, storeId } }) : { count: 0 };
         if (!future || removed.count === 0) throw new UserError("This future order was already moved to the orders or deleted.");
         const saved = future.data as unknown as FutureOrderData;
+        if (scheduledThrough && (
+          futureKindOf(saved) !== "scheduled" || !isYmd(saved.sendOn) || saved.sendOn > scheduledThrough
+        )) {
+          throw new UserError("This scheduled order is not due yet.");
+        }
         const aside = setAsideByLine(saved);
         if (aside.some(n => n > 0)) {
           if (!sameLines(saved.sale.items, data.items)) throw new UserError("These items don't match the stock set aside for this future order. Refresh and try again.");
@@ -920,7 +971,6 @@ export async function createSale(data: SaleInput & {
     revalidatePath("/inventory");
     revalidatePath("/dashboard");
     return sale;
-  });
 }
 
 /**

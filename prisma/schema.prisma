@@ -340,9 +340,9 @@ model DeletedSale {
   @@index([storeId, deletedAt])
 }
 
-/// An order taken before its stock is in (a "future order"), to be sent once the items are restocked.
-/// It takes no stock and isn't counted as a sale. Moving it to the orders (Customers & Orders →
-/// Future orders) creates the real order at that moment, taking the stock then.
+/// An order saved for later, not counted as a sale until it becomes a Sale.
+/// Restock orders wait for missing stock; scheduled orders reserve stock and move
+/// automatically at 00:00 Nepal time on their send date. Either can be moved early.
 model FutureOrder {
   id            String   @id @default(uuid())
   storeId       String

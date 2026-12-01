@@ -8,6 +8,7 @@ import { Button } from "@/components/shared/Button";
 import { Modal } from "@/components/shared/Modal";
 import { mutate } from "@/lib/mutate";
 import { ownerLockChanged, readOwnerUntil, useOwnerUnlocked } from "@/lib/ownerLock";
+import { invalidateAll } from "@/lib/resourceCache";
 import { cn } from "@/lib/utils";
 
 const formatUntil = (until: number) =>
@@ -44,7 +45,10 @@ export function OwnerLockCard() {
     setLocking(true);
     const result = await mutate(() => lockOwnerPages(), { success: "Dashboard and Analytics are locked on this device." });
     setLocking(false);
-    if (result.ok) ownerLockChanged();
+    if (result.ok) {
+      invalidateAll();
+      ownerLockChanged();
+    }
   }
 
   const until = unlocked ? readOwnerUntil() : null;
@@ -136,6 +140,7 @@ function UnlockDialog({ onClose }: { onClose: () => void }) {
         setPassword("");
         return;
       }
+      invalidateAll();
       ownerLockChanged();
       toast.success("Dashboard and Analytics are unlocked on this device.");
       onClose();

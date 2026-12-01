@@ -5,8 +5,10 @@
 import React, { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, Minus, Truck } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, Eye, EyeOff, Minus, Truck } from "lucide-react";
 import { cn, formatNPR } from "@/lib/utils";
+import { verifyOwnerPassword } from "@/app/actions";
+import { OwnerPasswordDialog } from "@/components/shared/OwnerPasswordDialog";
 import { DELIVERY_STATUSES, DELIVERY_STYLES } from "@/lib/orders";
 import { DateRangeCalendar, fromDateKey, shortDay, toDateKey } from "@/components/shared/DateRangeCalendar";
 import { buildAnalytics, change, periodFor, RANGES, type Ranked, type RangeKey } from "@/lib/analytics";
@@ -46,8 +48,9 @@ function Delta({ value, goodWhenUp = true, hasPrevious = false }: { value: numbe
   );
 }
 
-function Kpi({ label, value, delta, goodWhenUp, hint, hasPrevious, href, linkLabel = "See the orders" }: {
-  label: string; value: string; delta: number | null; goodWhenUp?: boolean; hint?: string; hasPrevious?: boolean;
+function Kpi({ label, value, delta, goodWhenUp, hint, hasPrevious, href, linkLabel = "See the orders", showChange = true }: {
+  label: React.ReactNode; value: string; delta: number | null; goodWhenUp?: boolean; hint?: string; hasPrevious?: boolean;
+  showChange?: boolean;
   /** Opens the orders behind the number. */
   href?: string;
   linkLabel?: string;
@@ -56,10 +59,12 @@ function Kpi({ label, value, delta, goodWhenUp, hint, hasPrevious, href, linkLab
     <>
       <p className="text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</p>
       <p className="whitespace-nowrap text-[17px] font-extrabold tracking-tight text-foreground sm:text-2xl">{value}</p>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Delta value={delta} goodWhenUp={goodWhenUp} hasPrevious={hasPrevious} />
-        {hint && <span className="text-[12px] text-muted-foreground">{hint}</span>}
-      </div>
+      {showChange && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Delta value={delta} goodWhenUp={goodWhenUp} hasPrevious={hasPrevious} />
+          {hint && <span className="text-[12px] text-muted-foreground">{hint}</span>}
+        </div>
+      )}
       {href && (
         <span className="mt-0.5 inline-flex items-center gap-1 text-[12px] font-semibold text-primary">
           {linkLabel} <ArrowRight size={12} aria-hidden className="transition-transform group-hover:translate-x-0.5" />
@@ -172,6 +177,8 @@ export function AnalyticsView({ sales, products, categories, loading }: ViewProp
   const [range, setRange] = useState<RangeKey>("30d");
   const [custom, setCustom] = useState<{ start: string; end: string } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [grossProfitVisible, setGrossProfitVisible] = useState(false);
+  const [askingForGrossProfit, setAskingForGrossProfit] = useState(false);
   const customButton = useRef<HTMLButtonElement>(null);
 
   const data = useMemo(() => {
@@ -260,15 +267,36 @@ export function AnalyticsView({ sales, products, categories, loading }: ViewProp
             <Kpi hasPrevious={Boolean(p)} label="Average order" value={formatNPR(t.averageOrder)} delta={change(t.averageOrder, p?.averageOrder)} />
             <Kpi hasPrevious={Boolean(p)} label="Items sold" value={String(t.units)} delta={change(t.units, p?.units)} />
             <Kpi hasPrevious={Boolean(p)}
-              label="Gross profit"
-              value={formatNPR(t.grossProfit)}
+              label={
+                <span className="flex items-center justify-between gap-2">
+                  <span>Gross profit</span>
+                  <button
+                    type="button"
+                    onClick={() => grossProfitVisible ? setGrossProfitVisible(false) : setAskingForGrossProfit(true)}
+                    aria-label={grossProfitVisible ? "Hide gross profit" : "Reveal gross profit"}
+                    title={grossProfitVisible ? "Hide gross profit" : "Reveal gross profit"}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    {grossProfitVisible ? <Eye size={14} /> : <EyeOff size={14} />}
+                  </button>
+                </span>
+              }
+              value={grossProfitVisible ? formatNPR(t.grossProfit) : "••••"}
               delta={change(t.grossProfit, p?.grossProfit)}
               hint={t.unitsWithoutCost ? `estimate: ${t.unitsWithoutCost} item${t.unitsWithoutCost === 1 ? "" : "s"} have no cost price` : `${t.sales ? pct(t.grossProfit / t.sales) : "0%"} margin`}
+              showChange={grossProfitVisible}
             />
             <Kpi hasPrevious={Boolean(p)} label="Repeat customers" value={pct(t.repeatShare)} delta={change(t.repeatShare, p?.repeatShare)} hint="of orders" />
             <Kpi hasPrevious={Boolean(p)} label="Returns" value={formatNPR(t.returns)} delta={change(t.returns, p?.returns)} goodWhenUp={false} hint={`${pct(t.returnRate)} of orders`} />
             <Kpi hasPrevious={Boolean(p)} label="Awaiting payment" value={formatNPR(t.awaitingPayment)} delta={change(t.awaitingPayment, p?.awaitingPayment)} goodWhenUp={false} hint="COD not yet paid" />
           </div>
+          <OwnerPasswordDialog
+            open={askingForGrossProfit}
+            onClose={() => setAskingForGrossProfit(false)}
+            onVerified={() => setGrossProfitVisible(true)}
+            verify={verifyOwnerPassword}
+            title="Reveal gross profit"
+          />
 
           {/* Handed to Upaya in this period, by the day it was booked */}
           <section aria-labelledby="upaya-sent" className="space-y-2">

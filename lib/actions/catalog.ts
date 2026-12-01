@@ -1,5 +1,6 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { db } from "@/lib/db";
 import { MovementType } from "@prisma/client";
 import { requireTenant } from "@/lib/tenant";
@@ -8,6 +9,8 @@ import { replaceVariants, type VariantRow } from "@/lib/variants";
 import { guarded, isForeignKeyConflict, isUniqueConflict, UserError } from "@/lib/actions/result";
 import { CLOTHING_CATEGORIES, guessClothingCategory } from "@/lib/categories";
 import { revalidatePath } from "next/cache";
+import { OWNER_COOKIE } from "@/lib/ownerPaths";
+import { verifyOwnerToken } from "@/lib/ownerAccess";
 
 const DEFAULT_CATEGORIES = CLOTHING_CATEGORIES.map(({ name, description }) => ({ name, description }));
 
@@ -110,6 +113,19 @@ export async function saveProduct(form: {
 
     const tenant = await requireTenant();
     const storeId = tenant.storeId;
+    const ownerUnlocked = Boolean(await verifyOwnerToken((await cookies()).get(OWNER_COOKIE)?.value));
+    if (!ownerUnlocked) {
+      if (editingId) {
+        const existing = await db.product.findFirst({
+          where: { id: editingId, storeId },
+          select: { costPrice: true },
+        });
+        if (!existing) throw new UserError("That product no longer exists. Refresh and try again.");
+        form = { ...form, costPrice: existing.costPrice };
+      } else {
+        form = { ...form, costPrice: 0 };
+      }
+    }
     if (form.variants && form.variants.length > 0) {
       form = { ...form, stockQuantity: form.variants.reduce((sum, v) => sum + Math.max(0, Math.floor(Number(v.quantity) || 0)), 0) };
     }

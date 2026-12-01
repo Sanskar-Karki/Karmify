@@ -14,13 +14,14 @@ export function getSuppliers(storeId: string) {
   return db.supplier.findMany({ where: { storeId }, orderBy: { companyName: "asc" } });
 }
 
-export function getProducts(storeId: string) {
-  return db.product.findMany({
+export async function getProducts(storeId: string, includeCostPrice = false) {
+  const products = await db.product.findMany({
     where: { storeId },
     orderBy: { name: "asc" },
     // Stock per size and colour, for clothing.
     include: { variants: { select: { id: true, size: true, color: true, quantity: true, lowStockIgnoredQty: true }, orderBy: [{ size: "asc" }, { color: "asc" }] } },
   });
+  return includeCostPrice ? products : products.map(product => ({ ...product, costPrice: 0 }));
 }
 
 export function getStocks(storeId: string) {

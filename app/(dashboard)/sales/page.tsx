@@ -1717,7 +1717,7 @@ export default function SalesPage() {
                   <CalendarClock size={13} className="mt-0.5 shrink-0" />
                   <span>
                     {scheduled
-                      ? <>Saved as a future order{sendOn ? <> to send on <strong>{sendOnLabel(sendOn)}</strong></> : null}: its stock is set aside now, and it isn&apos;t counted in sales yet. Send it from{" "}</>
+                      ? <>Saved as a future order{sendOn ? <> to send on <strong>{sendOnLabel(sendOn)}</strong></> : null}: its stock is set aside now. It will move into Customers &amp; Orders automatically at 00:00 Nepal time on that date; you can move it early from{" "}</>
                       : <>Saved as a future order: what&apos;s in stock is set aside now, the rest waits for restock, and it isn&apos;t counted in sales yet. Send it from{" "}</>}
                     <Link href="/customers?future=1" className="font-semibold underline underline-offset-2">Customers &amp; Orders → Future orders</Link>.
                   </span>
