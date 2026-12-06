@@ -50,3 +50,9 @@ next-env.d.ts
 
 # Upaya API doc saved from their portal: it shows the live webhook address, whose secret path must stay private (this repo is public).
 upayaapidoc.md
+
+# Cloudflare
+.dev.vars
+.open-next
+.wrangler
+.wr-out

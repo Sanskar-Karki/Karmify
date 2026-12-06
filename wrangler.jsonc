@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "karmify",
+  "main": "custom-worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "minify": true,
+  // The daily jobs (custom-worker.ts); times are UTC, so 00:00 and 00:15 in Nepal.
+  "triggers": { "crons": ["15 18 * * *", "30 18 * * *"] },
+  "observability": { "enabled": true }
+}
