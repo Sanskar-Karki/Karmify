@@ -40,7 +40,7 @@ function writeDraft(text: string) {
 }
 
 /** Notes are shared, so the page checks for ones added on other phones while it's open. */
-const POLL_MS = 30_000;
+const POLL_MS = 120_000;
 /** An open jotting older than this is flagged, so a rush order isn't forgotten. */
 const WAITING_MS = 24 * 60 * 60_000;
 const isWaiting = (note: View) => !note.done && !note.pinned && Date.now() - new Date(note.createdAt).getTime() > WAITING_MS;

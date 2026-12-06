@@ -17,7 +17,8 @@ import {
   dayLabel, NOTIFICATION_CATEGORIES, notificationCategory, notificationLink, timeAgo, type NotificationCategory,
 } from "@/lib/notifications";
 
-const POLL_MS = 10_000;
+// Phone push covers instant alerts; a slow check keeps Vercel free-tier CPU low.
+const POLL_MS = 90_000;
 const LONG_MESSAGE = 140;
 
 type Filter = "all" | "unread" | NotificationCategory;

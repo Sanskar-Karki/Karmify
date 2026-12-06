@@ -6,8 +6,8 @@ import { refreshCourierShipments } from "@/app/actions";
 // Shared across pages, so moving between Orders and a customer's page doesn't
 // ask Upaya again straight away.
 let lastRun = 0;
-const MIN_GAP_MS = 60 * 1000;
-const INTERVAL_MS = 3 * 60 * 1000;
+const MIN_GAP_MS = 3 * 60 * 1000;
+const INTERVAL_MS = 10 * 60 * 1000;
 
 /**
  * Keeps Upaya statuses on screen current without opening each order's
