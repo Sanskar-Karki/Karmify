@@ -326,6 +326,7 @@ export function FutureOrdersTable({ rows, reload, search, onMoved }: {
                 <td className="px-5 py-3.5 text-xs text-muted-foreground font-medium hidden lg:table-cell">{i + 1}</td>
                 <td className="px-5 py-3.5 text-xs text-muted-foreground font-medium whitespace-nowrap hidden lg:table-cell">
                   {new Date(row.createdAt).toLocaleDateString()}
+                  <span className="block text-[11px] font-normal tabular-nums">{new Date(row.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
                   <span className="block text-[11px] font-normal">{ago(row.createdAt)}</span>
                 </td>
                 <td className="px-5 py-3.5 text-xs font-semibold">
