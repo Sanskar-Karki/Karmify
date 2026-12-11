@@ -23,6 +23,7 @@ import { Pulse } from "@/components/shared/Pulse";
 import { VariantMatrix } from "@/components/shared/VariantStock";
 import { RestockDialog } from "@/components/products/RestockDialog";
 import type { ActionResult } from "@/lib/types";
+import { useOwnerUnlocked } from "@/lib/ownerLock";
 
 type History = Awaited<ReturnType<typeof getProductHistory>> extends ActionResult<infer T> ? T : never;
 type MovementFilter = "all" | "in" | "out" | "returns" | "adjust";
@@ -91,6 +92,8 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
     [product, total]
   );
 
+  // Money is for the owner: shown only where Dashboard & Analytics are unlocked on this device.
+  const ownerUnlocked = useOwnerUnlocked();
   const stats = useMemo(() => {
     if (!history) return null;
     let sold = 0, revenue = 0, pr = 0, returned = 0;
@@ -206,11 +209,11 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
       </section>
 
       {/* Numbers */}
-      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6" aria-label="Product summary">
+      <section className={`grid grid-cols-2 gap-3 sm:grid-cols-3 ${ownerUnlocked ? "lg:grid-cols-6" : "lg:grid-cols-5"}`} aria-label="Product summary">
         {[
           { label: "In stock", value: String(total), note: low.length ? `${low.length} low` : `Alert below ${product.minStockLevel}`, warn: low.length > 0 },
           { label: "Sold", value: stats ? String(stats.sold) : null, note: "Units, cancelled left out" },
-          { label: "Revenue", value: stats ? formatNPR(stats.revenue) : null, note: "From units sold" },
+          ...(ownerUnlocked ? [{ label: "Revenue", value: stats ? formatNPR(stats.revenue) : null, note: "From units sold" }] : []),
           { label: "Given as PR", value: stats ? String(stats.pr) : null, note: "Free, no money in" },
           { label: "Returned", value: stats ? String(stats.returned) : null, note: "Put back in stock" },
           { label: "Last restock", value: stats ? (stats.lastIn ? timeAgo(stats.lastIn) : "Never") : null, note: stats ? `${stats.restocked} units in total` : "" },

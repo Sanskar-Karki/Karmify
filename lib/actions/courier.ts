@@ -108,7 +108,7 @@ function exchangeFields(exchange: SaleExchange, categoryId: number) {
     return_product_weight: 1,
     return_product_category_id: categoryId,
     return_item_value: Math.max(1, Math.round(exchange.credit)),
-    return_product_description: `Exchange for order ${exchange.ofInvoice}`.slice(0, 250),
+    return_product_description: `Collect back: ${exchange.items.map(l => `${l.quantity} x ${exchangeLineName(l)}`).join(", ")} (exchange for order ${exchange.ofInvoice})`.slice(0, 250),
     return_product_length: null,
     return_product_breadth: null,
     return_product_height: null,
@@ -270,6 +270,7 @@ export async function bookSaleWithUpaya(saleId: string, service?: number) {
     // The declared value (for claims) is what the parcel is worth: an exchange's credit
     // for the old items is part of its discount, but the new items are still worth their price.
     const swap = exchangeOf(sale);
+    const sent = sale.items.map(item => `${item.quantity} x ${itemName(item)}`).join(", ");
     const goods = sale.items.reduce((total, item) => total + item.quantity * item.unitPrice, 0) - Math.max(0, sale.discount - (swap?.credit ?? 0));
     const result = await sendOrderToCourier(saleId, {
       receiverName: sale.customerName ?? "",
@@ -280,7 +281,10 @@ export async function bookSaleWithUpaya(saleId: string, service?: number) {
       areaId: sale.courierAreaId,
       serviceTypeId,
       categoryId: sale.brand === "decor" ? UPAYA_CATEGORY.household : UPAYA_CATEGORY.clothing,
-      description: sale.items.map(item => `${item.quantity} x ${itemName(item)}`).join(", ").slice(0, 2500),
+      // An exchange says both halves, so the rider and hub see the swap at a glance.
+      description: (swap
+        ? `EXCHANGE. Send: ${sent}. Collect back: ${swap.items.map(l => `${l.quantity} x ${exchangeLineName(l)}`).join(", ")}.`
+        : sent).slice(0, 2500),
       declaredValue: Math.max(1, Math.round(goods)),
       codAmount: courierCodAmount(sale),
       weight: 1,

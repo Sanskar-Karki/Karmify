@@ -49,7 +49,8 @@ export async function openExchangeUnits(tx: Tx, storeId: string, saleId: string)
  */
 export async function returnOrderLines(tx: Tx, args: {
   storeId: string;
-  userId: string;
+  /** Null when no one is signed in (an Upaya update). */
+  userId: string | null;
   sale: OrderForReturn;
   lines: { itemId: string; quantity: number }[];
   /** The stock history note, e.g. "Returned from order INV-…". */

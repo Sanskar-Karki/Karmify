@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { useUser } from "@clerk/nextjs";
 import {
   Settings, Store, Users, Plus, ShieldCheck, Shield, Save, MapPin, Phone, Mail, Globe,
-  Truck, Edit2, Trash2, Sheet, CheckCircle2, XCircle, CloudUpload, Clock,
+  Truck, Edit2, Trash2, Sheet, CheckCircle2, XCircle, CloudUpload, Clock, Download,
 } from "lucide-react";
 import { toast } from "sonner";
 import { backupToSheetsNow, deleteSupplier, getBackupStatus, saveSupplier } from "@/app/actions";
@@ -20,13 +20,14 @@ import { mutate } from "@/lib/mutate";
 import { resources } from "@/lib/resources";
 import { useResources } from "@/lib/useResources";
 import { saveStoreProfile, useStoreProfile, type StoreProfile } from "@/lib/storeProfile";
+import { exportOrdersCsv } from "@/lib/orderExport";
 import type { Supplier } from "@/lib/types";
 
 const TABS = [
   { key: "store", label: "Store Identity", icon: Store },
   { key: "suppliers", label: "Suppliers", icon: Truck },
   { key: "team", label: "Team", icon: Users },
-  { key: "backup", label: "Backup", icon: Sheet },
+  { key: "backup", label: "Backup & export", icon: Sheet },
 ];
 
 const STORE_FIELDS = [
@@ -291,11 +292,72 @@ export default function SettingsPage() {
       {activeTab === "store" && <StoreTab />}
       {activeTab === "suppliers" && <SuppliersTab />}
       {activeTab === "team" && <TeamTab />}
-      {activeTab === "backup" && <BackupTab />}
+      {activeTab === "backup" && (
+        <div className="space-y-4">
+          <BackupTab />
+          <ExportOrdersCard />
+        </div>
+      )}
 
       <OwnerLockCard />
       </div>
 </>
+  );
+}
+
+/** A day in Nepal as YYYY-MM-DD, the form a date input uses. */
+const nepalDay = (date: Date | string) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kathmandu" }).format(new Date(date));
+
+/** Downloads the orders placed between two days (Nepal time) as a CSV for Excel or Google Sheets. */
+function ExportOrdersCard() {
+  const { sales, loading } = useResources({ sales: resources.sales });
+  const today = nepalDay(new Date());
+  const [from, setFrom] = useState(`${today.slice(0, 8)}01`);
+  const [to, setTo] = useState(today);
+  // Blank "from" or "to" leaves that end open, so both blank is every order.
+  const picked = (sales ?? []).filter(s => {
+    const day = nepalDay(s.createdAt);
+    return (!from || day >= from) && (!to || day <= to);
+  });
+
+  function handleExport() {
+    if (from && to && from > to) {
+      toast.error("The start date is after the end date.");
+      return;
+    }
+    exportOrdersCsv(picked, `karmify-orders-${from || "start"}-to-${to || today}.csv`);
+    toast.success(`Exported ${picked.length} order${picked.length === 1 ? "" : "s"}.`);
+  }
+
+  return (
+    <div className="bg-card border border-border/80 rounded-2xl shadow-sm overflow-hidden">
+      <div className="p-5 sm:p-6 border-b border-border/60">
+        <h2 className="font-bold text-base">Export orders</h2>
+        <p className="text-xs text-muted-foreground mt-0.5">
+          Download orders as a CSV file that opens in Excel or Google Sheets. Leave a date empty to include everything on that side.
+        </p>
+      </div>
+      <div className="p-5 sm:p-6 space-y-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:max-w-md">
+          <label className="space-y-1.5">
+            <span className="text-xs font-semibold text-muted-foreground">From</span>
+            <input type="date" value={from} max={to || undefined} onChange={e => setFrom(e.target.value)} className={fieldClass} />
+          </label>
+          <label className="space-y-1.5">
+            <span className="text-xs font-semibold text-muted-foreground">To</span>
+            <input type="date" value={to} min={from || undefined} onChange={e => setTo(e.target.value)} className={fieldClass} />
+          </label>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button onClick={handleExport} disabled={loading || picked.length === 0}>
+            <Download size={15} /> Export {loading ? "orders" : `${picked.length} order${picked.length === 1 ? "" : "s"}`}
+          </Button>
+          <Button variant="secondary" onClick={() => { setFrom(""); setTo(""); }} disabled={!from && !to}>
+            All orders
+          </Button>
+        </div>
+      </div>
+    </div>
   );
 }
 

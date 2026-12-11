@@ -195,7 +195,15 @@ export default function UpayaPage() {
   const { visible, remaining, step, showMore } = useShowMore(shown, 50);
   // The COD total is for the owner; staff (Dashboard not unlocked here) see counts only.
   const ownerUnlocked = useOwnerUnlocked();
-  const codDue = shown.reduce((sum, o) => sum + upayaCod(o.sale), 0);
+  // Only parcels still going to the customer (or delivered) bring COD in; one on its
+  // way back to us (return process, follow-up, returned), lost or cancelled brings nothing.
+  // An exchange is the exception: it's delivered first, then the old items come back,
+  // so on the way back or returned it has already been paid for.
+  const codDue = shown
+    .filter(o => o.bucket === "delivered"
+      || (o.bucket === "process" && (o.stage !== "return" || Boolean(o.sale.exchange)))
+      || (o.bucket === "rto" && Boolean(o.sale.exchange)))
+    .reduce((sum, o) => sum + upayaCod(o.sale), 0);
   const viewLabel = TOTALS.find(t => t.id === view)?.label ?? STAGE_LABEL[view] ?? "Upaya orders";
 
   const hasOpen = booked.some(o => !COURIER_FINAL_STATUSES.includes(o.sale.courierStatus ?? ""));
@@ -463,17 +471,17 @@ export default function UpayaPage() {
           <>
             {/* Computers: a table */}
             <div className="hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[86rem] table-fixed text-left">
+            <table className="w-full min-w-[84rem] table-fixed text-left">
               <thead>
                 <tr className="bg-muted/60 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                  <th scope="col" className="w-14 py-2.5 pl-4 pr-2"><span className="sr-only">Row </span>#</th>
+                  <th scope="col" className="w-12 py-2.5 pl-4 pr-2"><span className="sr-only">Row </span>#</th>
                   <th scope="col" className="w-36 px-3 py-2.5">Order</th>
-                  <th scope="col" className="px-3 py-2.5">Customer</th>
-                  <th scope="col" className="w-48 px-3 py-2.5">Going to</th>
+                  <th scope="col" className="w-44 px-3 py-2.5">Customer</th>
+                  <th scope="col" className="w-52 px-3 py-2.5">Going to</th>
                   <th scope="col" className="w-28 px-3 py-2.5">Type</th>
-                  <th scope="col" className="w-40 px-3 py-2.5">Upaya status</th>
-                  <th scope="col" className="w-24 px-3 py-2.5 text-right">COD</th>
-                  <th scope="col" className="w-56 px-3 py-2.5">Latest comment</th>
+                  <th scope="col" className="w-48 px-3 py-2.5">Upaya status</th>
+                  <th scope="col" className="w-32 px-3 py-2.5 text-right">COD</th>
+                  <th scope="col" className="min-w-56 px-3 py-2.5">Latest comment</th>
                   <th scope="col" className="w-44 px-3 py-2.5">Tracking</th>
                   <th scope="col" className="w-28 py-2.5 pl-3 pr-4">Booked</th>
                 </tr>
@@ -549,7 +557,7 @@ const RowNumber = ({ n }: { n: number }) => (
 
 function StatusPill({ sale }: { sale: Sale }) {
   const status = sale.courierStatus ?? "unassigned-pickup";
-  return <span className={cn("inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold", courierStatusStyle(status))}>{courierStatusLabel(status)}</span>;
+  return <span className={cn("inline-block max-w-full rounded-xl px-2 py-0.5 text-[10px] font-bold leading-snug", courierStatusStyle(status))}>{courierStatusLabel(status)}</span>;
 }
 
 /** The customer's phone, and their alternative number when the order has one. */

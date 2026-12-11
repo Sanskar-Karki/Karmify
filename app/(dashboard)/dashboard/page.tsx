@@ -18,7 +18,7 @@ import { Pulse } from "@/components/shared/Pulse";
 import { ActivityRowPlaceholder, ChartPlaceholder, LowStockRowPlaceholder } from "@/components/skeletons/placeholders";
 import { useResources } from "@/lib/useResources";
 import { resources } from "@/lib/resources";
-import { countsAsOrder, countsAsSale, customerKey, DELIVERY_STATUSES, DELIVERY_STYLES, isExchangeOrder, itemName } from "@/lib/orders";
+import { countsAsOrder, countsAsSale, customerKey, DELIVERY_STATUSES, DELIVERY_STYLES, isExchangeOrder, itemName, saleRevenue } from "@/lib/orders";
 import { COURIER_FINAL_STATUSES, courierCodAmount } from "@/lib/courier";
 import { buildBuckets, RangeSelector, type RangeKey } from "@/components/dashboard/RangeSelector";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
@@ -150,17 +150,17 @@ export default function Dashboard() {
       if (t >= todayStart.getTime()) {
         if (newOrder) todayOrders += 1;
         if (sale.source === "website") todayWebsite += 1;
-        if (counts) todaySales += sale.totalAmount;
+        if (counts) todaySales += saleRevenue(sale);
       } else if (t >= yesterdayStart.getTime() && t < yesterdaySameTime) {
         if (newOrder) yesterdayOrders += 1;
-        if (counts) yesterdaySales += sale.totalAmount;
+        if (counts) yesterdaySales += saleRevenue(sale);
       }
       if (counts && t >= monthStart.getTime()) {
-        monthSales += sale.totalAmount;
+        monthSales += saleRevenue(sale);
         if (newOrder) monthOrders += 1;
       }
       if (counts && t >= lastMonthStart.getTime() && t < Math.min(lastMonthSameDay.getTime(), monthStart.getTime())) {
-        lastMonthSales += sale.totalAmount;
+        lastMonthSales += saleRevenue(sale);
       }
       // Cash still to come in: orders on their way that collect on delivery.
       if (sale.deliveryStatus === "IN_PROCESS") {
@@ -230,13 +230,13 @@ export default function Dashboard() {
       });
       return {
         label: b.label,
-        amount: inBucket.reduce((sum, s) => sum + s.totalAmount, 0),
+        amount: inBucket.reduce((sum, s) => sum + saleRevenue(s), 0),
         // The orders behind the bar: exchanges add money but aren't new orders.
         orders: inBucket.filter(countsAsOrder).length,
       };
     });
 
-    const revenue = counted.reduce((sum, s) => sum + s.totalAmount, 0);
+    const revenue = counted.reduce((sum, s) => sum + saleRevenue(s), 0);
     const pipeline = PIPELINE.map(p => ({ ...p, count: inPeriod.filter(s => s.deliveryStatus === p.key).length }));
 
     const top = new Map<string, { name: string; units: number; revenue: number }>();

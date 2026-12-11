@@ -1,6 +1,6 @@
 "use client";
 
-import { paymentPartsLabel } from "@/lib/payments";
+import { BUY_CHANNEL_LABEL, buyChannel, buyChannelLabel, payLabel, PAY_WAY_LABEL, payWays, type BuyChannel, type PayWay } from "@/lib/howBought";
 import React, { use, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -22,6 +22,7 @@ import { mutate } from "@/lib/mutate";
 import {
   contactKey, countsAsOrder, countsAsSale, customerKey, isExchangeOrder, deliveryAddress, DELIVERY_STATUSES, DELIVERY_STYLES, sentWithUpaya, SENT_STATUS_BORDER,INSTANT_COURIERS, instantCourierLabel,
   isPR, itemOptionsText, PAYMENT_STYLES, codToCollect, referralLabel,
+  saleRevenue,
 } from "@/lib/orders";
 import { parseCustomerCode } from "@/lib/customerIdentity";
 import { useStoreProfile } from "@/lib/storeProfile";
@@ -69,6 +70,63 @@ async function copy(text: string, what: string) {
   }
 }
 
+/** Icon and colours for each way of buying. */
+const CHANNEL_STYLE: Record<BuyChannel, { icon: typeof Store; box: string; pill: string }> = {
+  walkin: { icon: Store, box: "bg-primary/10 text-primary", pill: "bg-primary/10 text-primary dark:bg-primary/20 dark:text-red-400" },
+  upaya: { icon: Truck, box: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400", pill: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300" },
+  yango: { icon: Zap, box: "bg-sky-100 text-sky-700 dark:bg-sky-950/40 dark:text-sky-400", pill: "bg-sky-100 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300" },
+  delivery: { icon: Truck, box: "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400", pill: "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300" },
+  website: { icon: Globe, box: "bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-400", pill: "bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300" },
+};
+
+/**
+ * How this customer buys (walk-in, Upaya, Yango, website, PR) and pays (cash, QR,
+ * eSewa, cash on delivery …), counted over their orders. Cancelled ones are left out.
+ */
+function HowTheyBuy({ sales }: { sales: Sale[] }) {
+  const kept = sales.filter(s => s.deliveryStatus !== "CANCELLED");
+  if (kept.length === 0) return null;
+  const channels = new Map<BuyChannel, number>();
+  const ways = new Map<PayWay, number>();
+  let pr = 0;
+  for (const s of kept) {
+    if (s.kind === "pr") pr += 1;
+    else channels.set(buyChannel(s), (channels.get(buyChannel(s)) ?? 0) + 1);
+    for (const way of new Set(payWays(s))) ways.set(way, (ways.get(way) ?? 0) + 1);
+  }
+  const chip = "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold";
+  return (
+    <section className={cn(card, "space-y-3 p-4")} aria-label="How they buy">
+      <div>
+        <p className="text-[11px] font-semibold text-muted-foreground">How they buy</p>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {(Object.keys(BUY_CHANNEL_LABEL) as BuyChannel[]).filter(c => channels.has(c)).map(c => {
+            const Icon = CHANNEL_STYLE[c].icon;
+            return (
+              <span key={c} className={cn(chip, CHANNEL_STYLE[c].pill)}>
+                <Icon size={11} aria-hidden /> {BUY_CHANNEL_LABEL[c]} · {channels.get(c)}
+              </span>
+            );
+          })}
+          {pr > 0 && (
+            <span className={cn(chip, "bg-primary/10 text-primary dark:bg-primary/20 dark:text-red-400")}>
+              <Gift size={11} aria-hidden /> PR (given free) · {pr}
+            </span>
+          )}
+        </div>
+      </div>
+      <div>
+        <p className="text-[11px] font-semibold text-muted-foreground">How they pay</p>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {(Object.keys(PAY_WAY_LABEL) as PayWay[]).filter(w => ways.has(w)).map(w => (
+            <span key={w} className={cn(chip, "bg-muted text-foreground")}>{PAY_WAY_LABEL[w]} · {ways.get(w)}</span>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export default function CustomerDetailPage({ params }: { params: Promise<{ key: string }> }) {
   const { key: rawKey } = use(params);
   const decodedKey = decodeURIComponent(rawKey);
@@ -102,7 +160,7 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ key: 
   const stats = useMemo(() => {
     if (!customer) return null;
     const counted = customer.sales.filter(countsAsSale);
-    const spent = counted.reduce((sum, s) => sum + s.totalAmount, 0);
+    const spent = counted.reduce((sum, s) => sum + saleRevenue(s), 0);
     const dates = customer.sales.map(s => new Date(s.createdAt).getTime());
     const unpaid = customer.sales
       .filter(s => s.deliveryStatus === "DELIVERED" && s.paymentStatus !== "PAID")
@@ -311,6 +369,8 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ key: 
               </div>
             ))}
           </section>
+
+          <HowTheyBuy sales={customer.sales} />
         </aside>
 
         {/* ── Orders ── */}
@@ -530,18 +590,20 @@ function OrderCard({ sale, related, onLabel, onReceipt, onSaved }: {
     setConfirmingItems(false);
   }
 
+  const channel = buyChannel(sale);
+  const ChannelIcon = CHANNEL_STYLE[channel].icon;
   return (
     <article className={cn(card, "overflow-hidden", editing && "ring-2 ring-primary/30")}>
       {/* Header */}
       <div className="flex flex-wrap items-start gap-x-4 gap-y-3 p-4 sm:p-5">
         <div className="flex min-w-0 flex-1 items-start gap-3">
-          <span className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl", sale.source === "website" ? "bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-400" : "bg-primary/10 text-primary")}>
-            {sale.source === "website" ? <Globe size={17} /> : <Store size={17} />}
+          <span className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl", CHANNEL_STYLE[channel].box)} title={buyChannelLabel(sale)}>
+            <ChannelIcon size={17} />
           </span>
           <div className="min-w-0">
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="font-mono text-sm font-bold">{sale.invoiceNumber}</span>
-              <span className="text-[11px] text-muted-foreground">{sale.source === "website" ? "Website order" : "In store"}</span>
+              <span className={cn("inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-bold", CHANNEL_STYLE[channel].pill)}>{buyChannelLabel(sale)}</span>
               {isPR(sale) && (
                 <span className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-extrabold uppercase text-primary dark:bg-primary/20 dark:text-red-400">
                   <Gift size={10} /> PR · free
@@ -551,11 +613,6 @@ function OrderCard({ sale, related, onLabel, onReceipt, onSaved }: {
               {referralLabel(sale.referral) && (
                 <span title={sale.referral ?? ""} className="inline-flex items-center gap-1 rounded-md bg-violet-100 px-1.5 py-0.5 text-[10px] font-extrabold uppercase text-violet-700 dark:bg-violet-950/40 dark:text-violet-300">
                   <Megaphone size={10} /> {referralLabel(sale.referral)}
-                </span>
-              )}
-              {instantCourierLabel(sale.deliveryVia) && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold uppercase text-sky-700 dark:bg-sky-950/40 dark:text-sky-300">
-                  <Zap size={10} /> {instantCourierLabel(sale.deliveryVia)}
                 </span>
               )}
             </p>
@@ -570,7 +627,7 @@ function OrderCard({ sale, related, onLabel, onReceipt, onSaved }: {
           <div className="text-right">
             <p className="text-base font-black">{formatNPR(sale.totalAmount)}</p>
             <p className="mt-0.5 flex items-center justify-end gap-1">
-              <span className="text-[10px] font-semibold text-muted-foreground">{sale.paymentMethod !== "COD" && paymentPartsLabel(sale.payments) || (sale.paymentMethod === "QR" ? "QR" : sale.paymentMethod === "CASH" ? "Cash" : "COD")}</span>
+              <span className="text-[10px] font-semibold text-muted-foreground">{payLabel(sale)}</span>
               <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-extrabold uppercase", PAYMENT_STYLES[sale.paymentStatus] ?? PAYMENT_STYLES.UNPAID)}>
                 {PAYMENT_LABEL[sale.paymentStatus] ?? sale.paymentStatus}
               </span>

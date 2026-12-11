@@ -26,7 +26,7 @@ import { resources } from "@/lib/resources";
 import { fetchResource } from "@/lib/resourceCache";
 import { mutate } from "@/lib/mutate";
 import { PAY_VIA_LABEL, ONLINE_VIAS, paymentPartsLabel, type OnlineVia, type PaymentPart } from "@/lib/payments";
-import { countsAsSale, deliveryAddress, isExchangeOrder, findCustomerMatches, itemOptions, itemOptionsText, PAYMENT_STYLES, type CustomerMatch } from "@/lib/orders";
+import { countsAsSale, saleRevenue, deliveryAddress, isExchangeOrder, findCustomerMatches, itemOptions, itemOptionsText, PAYMENT_STYLES, type CustomerMatch } from "@/lib/orders";
 import { altPhoneProblem, nameProblem, normalizePhone, parseCustomerCode, phoneProblem } from "@/lib/customerIdentity";
 import { useStoreProfile } from "@/lib/storeProfile";
 import { shopOfProducts, useShop } from "@/lib/shop";
@@ -638,10 +638,10 @@ export default function SalesPage() {
     ...(customer.altPhone.trim() && altPhoneProblem(customer.altPhone) ? { altPhone: altPhoneProblem(customer.altPhone)! } : {}),
   };
 
-  // Today's takings for the header (Nepal date).
+  // Today's sales for the header (Nepal date), without delivery, as on the Dashboard.
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kathmandu" }).format(new Date());
   const todaySales = sales.filter(s => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kathmandu" }).format(new Date(s.createdAt)) === today);
-  const todayTotal = todaySales.filter(countsAsSale).reduce((sum, s) => sum + s.totalAmount + s.deliveryAmount, 0);
+  const todayTotal = todaySales.filter(countsAsSale).reduce((sum, s) => sum + saleRevenue(s), 0);
 
   /** Clears the order just completed or saved, ready for the next one. */
   function resetOrder() {
@@ -917,11 +917,11 @@ export default function SalesPage() {
         {!loading && (
           <div className="flex gap-2">
             <div className="rounded-xl border border-border/80 bg-card px-4 py-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Sales today</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Orders today</p>
               <p className="text-lg font-extrabold leading-tight">{todaySales.filter(s => s.kind !== "pr" && !isExchangeOrder(s)).length}</p>
             </div>
             <div className="rounded-xl border border-border/80 bg-card px-4 py-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Taken today</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Sales today</p>
               <p className="text-lg font-extrabold leading-tight">{formatNPR(todayTotal)}</p>
             </div>
           </div>

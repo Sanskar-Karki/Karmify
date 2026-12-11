@@ -252,17 +252,19 @@ export function upayaSentIn(sales: AnalyticsSale[], start: Date, end: Date): Upa
   }));
 }
 
-type UpayaSale = Pick<AnalyticsSale, "courierTrackingCode" | "courierStatus" | "courierBookedAt" | "createdAt" | "items" | "discount" | "paymentMethod" | "paymentStatus" | "deliveryStatus" | "source" | "codAmount" | "totalAmount">;
+type UpayaSale = Pick<AnalyticsSale, "courierTrackingCode" | "courierStatus" | "courierBookedAt" | "createdAt" | "items" | "discount" | "paymentMethod" | "paymentStatus" | "deliveryStatus" | "source" | "codAmount" | "totalAmount" | "exchange">;
 
 /**
  * What the Upaya rider collects for one parcel. Not COD, or paid before it was
  * delivered (COD set to 0 by hand): nothing. Otherwise its COD amount; a website
  * import records none, so its total is due. A delivered COD order is marked paid
- * on its own, so it still counts what the rider collected.
+ * on its own, so it still counts what the rider collected. So is an exchange
+ * returned to us: it was delivered before the old items came back.
  */
-export function upayaCod(sale: Pick<AnalyticsSale, "paymentMethod" | "paymentStatus" | "deliveryStatus" | "source" | "codAmount" | "totalAmount">) {
+export function upayaCod(sale: Pick<AnalyticsSale, "paymentMethod" | "paymentStatus" | "deliveryStatus" | "source" | "codAmount" | "totalAmount" | "exchange">) {
   if (sale.paymentMethod !== "COD") return 0;
-  if (sale.paymentStatus === "PAID" && sale.deliveryStatus !== "DELIVERED") return 0;
+  const finished = sale.deliveryStatus === "DELIVERED" || (Boolean(sale.exchange) && sale.deliveryStatus === "RETURNED");
+  if (sale.paymentStatus === "PAID" && !finished) return 0;
   if (sale.codAmount) return sale.codAmount;
   return sale.source === "website" || sale.paymentStatus !== "PAID" ? sale.totalAmount ?? 0 : 0;
 }

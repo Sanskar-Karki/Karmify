@@ -2,7 +2,7 @@ import "server-only";
 
 import { db } from "@/lib/db";
 import { getSales } from "@/lib/queries";
-import { countsAsSale, deliveryAddress, isExchangeOrder, DELIVERY_STATUSES, groupSalesByCustomer, itemName } from "@/lib/orders";
+import { countsAsSale, deliveryAddress, isExchangeOrder, DELIVERY_STATUSES, groupSalesByCustomer, itemName, saleRevenue } from "@/lib/orders";
 import { courierStatusLabel } from "@/lib/courier";
 import type { Sale } from "@/lib/types";
 
@@ -79,7 +79,7 @@ function customerRows(sales: Sale[]) {
     return [
       customer.code ?? "", customer.name, customer.phone ?? "", customer.email ?? "", deliveryAddress(customer.address),
       customer.sales.filter(s => !isExchangeOrder(s)).length,
-      counted.reduce((sum, s) => sum + s.totalAmount, 0),
+      counted.reduce((sum, s) => sum + saleRevenue(s), 0),
       customer.sales.filter(s => s.source === "website").length,
       customer.sales.filter(s => s.deliveryStatus === "RETURNED" || s.deliveryStatus === "RETURN_PROCESS").length,
       customer.sales.filter(s => s.deliveryStatus === "CANCELLED").length,

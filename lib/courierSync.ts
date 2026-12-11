@@ -4,7 +4,9 @@ import { DeliveryStatus, PaymentMethod, PaymentStatus } from "@prisma/client";
 import { db } from "@/lib/db";
 import { courierStillOpen, deliveryStatusFor, readCommentTimes, upayaTime, withCommentTimes, type CourierComment } from "@/lib/courier";
 import { trackOrder } from "@/lib/upaya";
-import { notify } from "@/lib/actions/helpers";
+import { logActivity, notify } from "@/lib/actions/helpers";
+import { exchangeOf } from "@/lib/exchange";
+import { receiveExchangeItems } from "@/lib/exchangeReceive";
 
 // Only one store may use the Upaya account, because anyone who signs up to
 // Karmify gets a store of their own. With no store named, nobody can ship.
@@ -14,6 +16,7 @@ export const courierEnabledFor = (storeId: string) =>
 export const shipmentFields = {
   id: true, courierTrackingCode: true, courierStatus: true, deliveryStatus: true, paymentMethod: true,
   courierComment: true, courierCommentBy: true, courierCommentTimes: true,
+  storeId: true, exchange: true,
 } as const;
 
 type Shipment = {
@@ -25,6 +28,8 @@ type Shipment = {
   courierComment?: string | null;
   courierCommentBy?: string | null;
   courierCommentTimes?: string | null;
+  storeId?: string;
+  exchange?: unknown;
 };
 
 /** What the Upaya list shows for a comment's writer. */
@@ -56,9 +61,14 @@ export async function saveLatestComment(sale: Shipment, trackingCode: string, la
 export async function applyCourierStatus(sale: Shipment, trackingCode: string, status: string) {
   const delivery = deliveryStatusFor(status);
   const deliveryChanged = delivery !== null && delivery !== sale.deliveryStatus;
-  const paymentStatus = deliveryChanged && sale.paymentMethod === PaymentMethod.COD
-    ? (delivery === DeliveryStatus.DELIVERED ? PaymentStatus.PAID : PaymentStatus.UNPAID)
-    : undefined;
+  // An Upaya exchange is delivered first, then the rider brings the old items back,
+  // so "returned to vendor" is its finish: the customer paid. On the way back it keeps
+  // the payment it has; an ordinary order coming back was never paid for.
+  const swap = exchangeOf(sale);
+  const paymentStatus = !deliveryChanged || sale.paymentMethod !== PaymentMethod.COD ? undefined
+    : delivery === DeliveryStatus.DELIVERED || (swap && delivery === DeliveryStatus.RETURNED) ? PaymentStatus.PAID
+      : swap ? undefined
+        : PaymentStatus.UNPAID;
 
   const { count } = await db.sale.updateMany({
     where: { id: sale.id, courierTrackingCode: trackingCode, ...courierStillOpen },
@@ -69,7 +79,33 @@ export async function applyCourierStatus(sale: Shipment, trackingCode: string, s
       ...(paymentStatus && { paymentStatus }),
     },
   });
+  if (count > 0 && swap && !swap.receivedAt && delivery === DeliveryStatus.RETURNED && sale.storeId) {
+    await receiveReturnedExchange(sale.storeId, sale.id);
+  }
   return count > 0 && sale.courierStatus !== status;
+}
+
+export const EXCHANGE_BACK_NOTIFICATION = "Exchange items back in stock";
+
+/**
+ * Upaya returned an exchange parcel to us: the old items are back, so they go into
+ * stock and the exchange is marked received, as if staff had ticked it. If that
+ * can't be done (the original order was deleted, say), staff are told to do it by hand.
+ */
+async function receiveReturnedExchange(storeId: string, saleId: string) {
+  try {
+    const result = await db.$transaction(
+      tx => receiveExchangeItems(tx, { storeId, userId: null, saleId }),
+      { timeout: 20_000, maxWait: 10_000 },
+    );
+    const what = result.parts.join(", ");
+    await logActivity({ storeId }, "Exchange Items Received", `Upaya returned exchange ${result.invoiceNumber} (order ${result.ofInvoice}); old items back in stock: ${what}.`.slice(0, 1000));
+    await notify(storeId, EXCHANGE_BACK_NOTIFICATION, `Upaya returned exchange ${result.invoiceNumber}. Put back in stock: ${what}. Check the parcel matches.`.slice(0, 1000), "info");
+  } catch (err) {
+    console.error("[exchange] could not receive returned exchange", saleId, err);
+    const sale = await db.sale.findUnique({ where: { id: saleId }, select: { invoiceNumber: true } }).catch(() => null);
+    await notify(storeId, "Exchange back: tick it received", `Upaya returned exchange ${sale?.invoiceNumber ?? "an order"}, but its old items couldn't be put back in stock automatically. Open the order and tick the old items received.`, "warning");
+  }
 }
 
 /** Reads one shipment's real status from Upaya and saves it. */

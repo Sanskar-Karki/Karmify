@@ -51,6 +51,14 @@ export const DELIVERY_STATUSES = [
 export const countsAsSale = (sale: { deliveryStatus?: string | null; kind?: string | null }) =>
   sale.deliveryStatus !== "CANCELLED" && sale.kind !== "pr";
 
+/**
+ * What an order brings in as sales: delivery is left out, because it is paid on to
+ * the courier. A website order's total already includes delivery, so it comes off;
+ * a shop order's total never includes it.
+ */
+export const saleRevenue = (sale: { totalAmount: number; deliveryAmount?: number | null; source?: string | null }) =>
+  sale.source === "website" ? Math.max(0, sale.totalAmount - (sale.deliveryAmount ?? 0)) : sale.totalAmount;
+
 /** An exchange order: it replaces items from an earlier order (lib/exchange.ts). */
 export const isExchangeOrder = (sale: { exchange?: unknown }) =>
   sale.exchange !== null && typeof sale.exchange === "object";
@@ -83,6 +91,51 @@ export const DELIVERY_STYLES: Record<string, string> = {
   RETURNED: "bg-red-100 dark:bg-red-950/30 text-red-700 dark:text-red-400",
   CANCELLED: "bg-zinc-200 dark:bg-zinc-800/60 text-zinc-600 dark:text-zinc-300",
 };
+
+// The coloured strip and hover shade for each state: [table row, list item].
+// The table's strip is drawn on the first cell. Both are marked important (!) so
+// the general .data-row hover in globals.css doesn't replace them. Full class
+// names, so Tailwind finds them.
+const ROW_EDGES = {
+  exchange: [
+    "[&>td:first-child]:shadow-[inset_4px_0_0_rgb(14_165_233)]! hover:bg-sky-100! dark:hover:bg-sky-950/50!",
+    "border-l-4 border-l-sky-500 hover:bg-sky-100! dark:hover:bg-sky-950/50!",
+  ],
+  delivered: [
+    "[&>td:first-child]:shadow-[inset_4px_0_0_rgb(16_185_129)]! hover:bg-emerald-100! dark:hover:bg-emerald-950/50!",
+    "border-l-4 border-l-emerald-500 hover:bg-emerald-100! dark:hover:bg-emerald-950/50!",
+  ],
+  process: [
+    "[&>td:first-child]:shadow-[inset_4px_0_0_rgb(245_158_11)]! hover:bg-amber-100! dark:hover:bg-amber-950/50!",
+    "border-l-4 border-l-amber-500 hover:bg-amber-100! dark:hover:bg-amber-950/50!",
+  ],
+  coming: [
+    "[&>td:first-child]:shadow-[inset_4px_0_0_rgb(249_115_22)]! hover:bg-orange-100! dark:hover:bg-orange-950/50!",
+    "border-l-4 border-l-orange-500 hover:bg-orange-100! dark:hover:bg-orange-950/50!",
+  ],
+  ended: [
+    "[&>td:first-child]:shadow-[inset_4px_0_0_rgb(239_68_68)]! hover:bg-red-100! dark:hover:bg-red-950/50!",
+    "border-l-4 border-l-red-500 hover:bg-red-100! dark:hover:bg-red-950/50!",
+  ],
+} as const;
+
+/**
+ * A bold coloured strip on the left of an order's row in the Orders list (and a shade of
+ * that colour on hover), so its state shows at
+ * a glance: exchanges blue, then by status (delivered green, in process yellow,
+ * coming back orange, returned or cancelled red). "row" for a table row, "item"
+ * for the phone list.
+ */
+export function orderRowEdge(sale: { deliveryStatus?: string | null; exchange?: unknown }, on: "row" | "item") {
+  const exchange = sale.exchange !== null && typeof sale.exchange === "object" && sale.deliveryStatus !== "CANCELLED";
+  const key = exchange ? "exchange"
+    : sale.deliveryStatus === "DELIVERED" ? "delivered"
+      : sale.deliveryStatus === "IN_PROCESS" ? "process"
+        : sale.deliveryStatus === "RETURN_PROCESS" ? "coming"
+          : sale.deliveryStatus === "RETURNED" || sale.deliveryStatus === "CANCELLED" ? "ended"
+            : null;
+  return key ? ROW_EDGES[key][on === "row" ? 0 : 1] : "";
+}
 
 /** Handed to Upaya (booked, and not cancelled there), whatever its status is now. */
 export const sentWithUpaya = (sale: { courierTrackingCode?: string | null; courierStatus?: string | null }) =>
@@ -236,13 +289,15 @@ export function groupSalesByCustomer(sales: Sale[]): Customer[] {
   const customers = new Map<string, Customer>();
 
   for (const sale of sales) {
+    // Cancelled orders and PR give-aways brought no money in.
+    const spent = countsAsSale(sale) ? saleRevenue(sale) : 0;
     if (!sale.customerEmail && !sale.customerPhone && !sale.customerName) continue;
 
     const key = customerKey(sale);
     const existing = customers.get(key);
     if (existing) {
       existing.orderCount += 1;
-      existing.totalSpent += sale.totalAmount;
+      existing.totalSpent += spent;
       existing.sales.push(sale);
       existing.email ??= sale.customerEmail;
       existing.phone ??= sale.customerPhone;
@@ -259,7 +314,7 @@ export function groupSalesByCustomer(sales: Sale[]): Customer[] {
         altPhone: sale.customerAltPhone || null,
         address: sale.customerAddress || null,
         orderCount: 1,
-        totalSpent: sale.totalAmount,
+        totalSpent: spent,
         sales: [sale],
       });
     }

@@ -5,9 +5,9 @@ import React, { useCallback, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Search, Users, ChevronRight, Plus, Edit2, X, Calendar, RefreshCw, Globe, Trash2,
-  ShoppingBag, Wallet, Truck, Download, Tag, Receipt, ClipboardList, ArchiveRestore,
-  ListChecks, CalendarClock, CalendarDays, Hourglass, ArrowLeft,
+  Search, Users, ChevronRight, Plus, Edit2, X, Calendar, Globe, Trash2,
+  ShoppingBag, Wallet, Truck, Tag, Receipt, ClipboardList, ArchiveRestore,
+  CalendarClock, CalendarDays, Hourglass, ArrowLeft,
 } from "lucide-react";
 import { RecentlyDeletedDialog } from "@/components/orders/RecentlyDeletedDialog";
 import { FutureOrdersTable, futureCounts, useFutureOrders } from "@/components/orders/FutureOrdersTable";
@@ -20,7 +20,7 @@ import { HubEditField, hubChanged, hubOf, serviceOf } from "@/components/orders/
 import { VALLEY_LABELS, valleyOf, type CourierArea } from "@/lib/courier";
 import { useValleyLocations } from "@/lib/useValleyLocations";
 import { toast } from "sonner";
-import { updateDeliveryStatuses, updateSaleDetails, syncWebsiteOrders, deleteSales, refreshCourierShipments, bookSaleWithUpaya } from "@/app/actions";
+import { updateDeliveryStatuses, updateSaleDetails, deleteSales, bookSaleWithUpaya } from "@/app/actions";
 import { cn, formatNPR } from "@/lib/utils";
 import { Pulse } from "@/components/shared/Pulse";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -38,12 +38,12 @@ import { useResources } from "@/lib/useResources";
 import { useCourierAutoRefresh } from "@/lib/useCourierAutoRefresh";
 import { resources } from "@/lib/resources";
 import { mutate } from "@/lib/mutate";
-import { countsAsSale, customerKey, isExchangeOrder, deliveryAddress, DELIVERY_STATUSES, DELIVERY_STYLES, sentWithUpaya, SENT_STATUS_BORDER,instantCourierLabel, isPR, itemName, codToCollect, codAmountOf, referralLabel, isFromAd,
+import { countsAsSale, customerKey, isExchangeOrder, deliveryAddress, DELIVERY_STATUSES, DELIVERY_STYLES, orderRowEdge, sentWithUpaya, SENT_STATUS_BORDER,instantCourierLabel, isPR, itemName, codToCollect, codAmountOf, referralLabel, isFromAd,
+  saleRevenue,
 } from "@/lib/orders";
 import { useUrlState } from "@/lib/useUrlState";
 import { useOwnerUnlocked } from "@/lib/ownerLock";
 import { useOrderFilters } from "@/lib/useOrderFilters";
-import { downloadCsv } from "@/lib/csv";
 import { parseCustomerCode } from "@/lib/customerIdentity";
 import { COURIER_FINAL_STATUSES, courierMobile, courierStatusLabel, courierStatusStyle, DOOR_TO_DOOR } from "@/lib/courier";
 import { useStoreProfile } from "@/lib/storeProfile";
@@ -149,9 +149,9 @@ function matchesSource(sale: Sale, source: string) {
   if (source === "pos") return sale.source !== "website";
   // Same rule as Analytics "Sent with Upaya": booked, and not cancelled there.
   if (source === "upaya") return upayaSentAt(sale) !== null;
-  // Delivery orders still to go out: in process, not booked with Upaya or a ride app.
+  // Orders still to go out: in process and not booked with Upaya (Yango ones included).
   if (source === "waiting") {
-    return sale.deliveryStatus === "IN_PROCESS" && upayaSentAt(sale) === null && !sale.deliveryVia && channelOf(sale) !== "store";
+    return sale.deliveryStatus === "IN_PROCESS" && upayaSentAt(sale) === null && channelOf(sale) !== "store";
   }
   if (source === "instant") return Boolean(sale.deliveryVia);
   if (source === "pr") return sale.kind === "pr";
@@ -278,7 +278,6 @@ export default function CustomersPage() {
   const [showLabel, setShowLabel] = useState(false);
   const [courierSale, setCourierSale] = useState<Sale | null>(null);
   const [showCourier, setShowCourier] = useState(false);
-  const [refreshingCourier, setRefreshingCourier] = useState(false);
   // Kept while moving between pages, reset by a reload. Analytics links here
   // with ?source=upaya&filter=custom&from=…&to=…, the search with ?q=….
   const { filters, update: updateFilters, reset: clearFilters } = useOrderFilters();
@@ -313,7 +312,6 @@ export default function CustomersPage() {
   // Asked before saving when items come off or go on the order.
   const [confirmingItems, setConfirmingItems] = useState(false);
 
-  const [syncing, setSyncing] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   // The last order ticked or unticked, where a Shift-click range starts.
   const selectAnchor = useRef<string | null>(null);
@@ -412,28 +410,10 @@ export default function CustomersPage() {
     // Exchanges are in the revenue but aren't counted as more orders.
     orders: filtered.filter(s => !isExchangeOrder(s)).length,
     exchanges: filtered.filter(isExchangeOrder).length,
-    revenue: filtered.filter(countsAsSale).reduce((total, s) => total + s.totalAmount, 0),
+    revenue: filtered.filter(countsAsSale).reduce((total, s) => total + saleRevenue(s), 0),
     pending: filtered.filter(s => s.deliveryStatus === "IN_PROCESS" || s.deliveryStatus === "RETURN_PROCESS").length,
     unpaid: filtered.filter(s => countsAsSale(s) && s.paymentStatus !== "PAID").length,
   }), [filtered]);
-
-  async function handleSyncWebsiteOrders() {
-    setSyncing(true);
-    const response = await mutate(() => syncWebsiteOrders(), { loading: "Checking the website for new orders…" });
-    setSyncing(false);
-    if (!response.ok) return;
-
-    const { imported, unmatchedItems, failedOrderIds } = response.data;
-    if (imported > 0) await refetch();
-
-    if (failedOrderIds.length > 0) {
-      toast.error(`Imported ${imported}, but ${failedOrderIds.length} failed: ${failedOrderIds.slice(0, 3).join(", ")}${failedOrderIds.length > 3 ? "…" : ""}`, { duration: 8000 });
-    } else if (imported === 0) {
-      toast.info("No new website orders to import.");
-    } else {
-      toast.success(`Imported ${imported} website order${imported > 1 ? "s" : ""}${unmatchedItems ? ` (${unmatchedItems} item${unmatchedItems > 1 ? "s" : ""} not matched to a product)` : ""}.`);
-    }
-  }
 
   // Scanning a label into the search box opens that customer.
   function onSearchKeyDown(e: React.KeyboardEvent) {
@@ -453,16 +433,6 @@ export default function CustomersPage() {
   function openCourier(sale: Sale) {
     setCourierSale(sale);
     setShowCourier(true);
-  }
-
-  async function handleRefreshCourier() {
-    setRefreshingCourier(true);
-    const result = await mutate(() => refreshCourierShipments(), {
-      loading: "Checking Upaya for updates…",
-      success: data => `Checked ${data.checked} shipment${data.checked === 1 ? "" : "s"}, ${data.updated} updated${data.failed ? `, ${data.failed} couldn't be read` : ""}.`,
-    });
-    setRefreshingCourier(false);
-    if (result.ok && result.data.updated > 0) await refetch();
   }
 
   /**
@@ -589,34 +559,6 @@ export default function CustomersPage() {
     if (!result.ok) return;
     setSelectedIds(new Set());
     await refetch();
-  }
-
-  /** Exports the ticked orders when any are ticked, otherwise every order the filters show. */
-  function exportCsv() {
-    const rows = selectedVisible.length > 0 ? selectedVisible : filtered;
-    const which = selectedVisible.length > 0 ? "selected" : "filtered";
-    downloadCsv(
-      `karmify-orders-${which}-${new Date().toISOString().slice(0, 10)}.csv`,
-      ["Date", "Order ID", "Source", "Customer ID", "Customer", "Phone", "Address", "Items", "Total", "COD Amount", "Delivery Amount", "Delivery Status", "Payment Status", "Upaya Tracking Code", "Upaya Status"],
-      rows.map(s => [
-        new Date(s.createdAt).toLocaleString(),
-        s.invoiceNumber,
-        exchangeOf(s) ? `${s.source} · exchange for ${exchangeOf(s)!.ofInvoice}` : s.source,
-        s.customer?.code,
-        s.customerName,
-        [s.customerPhone, s.customerAltPhone].filter(Boolean).join(" / "),
-        s.customerAddress,
-        s.items.map(item => `${item.quantity} x ${itemName(item)}`).join("; "),
-        s.totalAmount,
-        s.codAmount,
-        s.deliveryAmount,
-        DELIVERY_STATUSES.find(d => d.value === s.deliveryStatus)?.label ?? s.deliveryStatus,
-        s.paymentStatus,
-        s.courierTrackingCode,
-        s.courierStatus ? courierStatusLabel(s.courierStatus) : "",
-      ])
-    );
-    toast.success(`Exported ${rows.length} ${which} order${rows.length === 1 ? "" : "s"}.`);
   }
 
   function startEdit(sale: Sale) {
@@ -820,33 +762,6 @@ export default function CustomersPage() {
           <Button variant="secondary" onClick={() => setTrashOpen(true)} aria-label="Recently deleted" className="w-10 flex-none px-0 py-2 rounded-lg text-[13px] whitespace-nowrap sm:w-auto sm:px-3" title="Orders deleted in the last 30 days">
             <ArchiveRestore size={14} /> <span className="hidden sm:inline">Recently deleted</span>
           </Button>
-          <Button
-            variant="secondary"
-            onClick={exportCsv}
-            disabled={showFuture || filtered.length === 0}
-            aria-label={selectedVisible.length > 0 ? `Export ${selectedVisible.length} selected` : "Export"}
-            title={showFuture ? "Export is for the orders. Go back to them to export." : selectedVisible.length > 0 ? `Export ${selectedVisible.length} selected` : "Export the orders shown"}
-            className="w-10 flex-none px-0 py-2 rounded-lg text-[13px] sm:w-auto sm:px-3"
-          >
-            <Download size={14} /> <span className="hidden sm:inline">{selectedVisible.length > 0 ? `Export ${selectedVisible.length} selected` : "Export"}</span>
-          </Button>
-          <Button variant="secondary" onClick={handleSyncWebsiteOrders} disabled={syncing} className="flex-1 sm:flex-none px-3 py-2 rounded-lg text-[13px] whitespace-nowrap" title="Check the website for new orders">
-            <RefreshCw size={14} className={cn(syncing && "animate-spin")} />
-            {syncing ? "Syncing..." : <><span className="sm:hidden">Sync</span><span className="hidden sm:inline">Sync Website</span></>}
-          </Button>
-          {hasOpenShipments && (
-            <Button variant="secondary" onClick={handleRefreshCourier} disabled={refreshingCourier} aria-label="Refresh Upaya" title="Check Upaya for updates" className="w-10 flex-none px-0 py-2 rounded-lg text-[13px] whitespace-nowrap sm:w-auto sm:px-3">
-              <Truck size={14} className={cn(refreshingCourier && "animate-pulse")} /> <span className="hidden sm:inline">Refresh Upaya</span>
-            </Button>
-          )}
-          <Link
-            href="/upaya"
-            aria-label="Upaya follow-up"
-            title="Only the orders booked with Upaya, by where they are now, for follow-up"
-            className="flex w-10 flex-none items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-0 py-2 text-[13px] font-semibold text-foreground hover:bg-muted transition-colors whitespace-nowrap sm:w-auto sm:px-3"
-          >
-            <ListChecks size={14} /> <span className="hidden sm:inline">Upaya follow-up</span>
-          </Link>
           <Link
             href="/sales"
             className="flex items-center justify-center gap-1.5 flex-1 sm:flex-none px-3.5 py-2 text-[13px] font-semibold bg-primary text-primary-foreground rounded-lg shadow-sm shadow-primary/20 hover:bg-primary/90 transition-colors whitespace-nowrap"
@@ -1014,9 +929,6 @@ export default function CustomersPage() {
             <Button variant="secondary" onClick={() => setPackingOpen(true)} className="h-10 shrink-0 whitespace-nowrap px-3 text-xs rounded-xl">
               <ClipboardList size={14} /> Packing list
             </Button>
-            <Button variant="secondary" onClick={exportCsv} className="h-10 shrink-0 whitespace-nowrap px-3 text-xs rounded-xl">
-              <Download size={14} /> Export
-            </Button>
             <Button variant="danger" onClick={askBulkDelete} className="h-10 shrink-0 whitespace-nowrap px-3 text-xs rounded-xl">
               <Trash2 size={14} /> Delete
             </Button>
@@ -1049,9 +961,6 @@ export default function CustomersPage() {
             </Button>
             <Button variant="secondary" onClick={() => setReceiptSales(selectedVisible)} className="px-3 py-1.5 text-xs rounded-lg">
               <Receipt size={13} /> Print receipts
-            </Button>
-            <Button variant="secondary" onClick={exportCsv} className="px-3 py-1.5 text-xs rounded-lg">
-              <Download size={13} /> Export
             </Button>
             <Button variant="secondary" onClick={askBulkUpaya} disabled={sendingUpaya} className="px-3 py-1.5 text-xs rounded-lg">
               <Truck size={13} /> {sendingUpaya ? "Sending…" : "Send to Upaya"}
@@ -1100,7 +1009,7 @@ export default function CustomersPage() {
                 const address = deliveryAddress(sale.customerAddress);
                 const selected = selectedIds.has(sale.id);
                 return (
-                  <li key={sale.id} onClick={e => openCustomer(e, key)} className={cn("data-row flex cursor-pointer gap-3 px-3.5 py-3", selected && "bg-primary/5")}>
+                  <li key={sale.id} onClick={e => openCustomer(e, key)} className={cn("data-row flex cursor-pointer gap-3 px-3.5 py-3", orderRowEdge(sale, "item"), selected && "bg-primary/5")}>
                     <input
                       type="checkbox"
                       checked={selected}
@@ -1241,7 +1150,7 @@ export default function CustomersPage() {
               {!loading && displayed.map((sale, i) => {
                 const key = customerKey(sale);
                 return (
-                  <tr key={sale.id} onClick={(e) => openCustomer(e, key)} className={cn("data-row cursor-pointer", selectedIds.has(sale.id) && "bg-primary/5")}>
+                  <tr key={sale.id} onClick={(e) => openCustomer(e, key)} className={cn("data-row cursor-pointer", orderRowEdge(sale, "row"), selectedIds.has(sale.id) && "bg-primary/5")}>
                     {/* The whole cell ticks the box (a click on the box lands here too), so a Shift-click
                         just beside the small box still selects the range instead of doing nothing. */}
                     <td

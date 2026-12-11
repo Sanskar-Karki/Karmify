@@ -5,7 +5,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, Eye, EyeOff, Minus, Truck } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarDays, Columns2, Eye, EyeOff, Minus, Truck } from "lucide-react";
 import { cn, formatNPR } from "@/lib/utils";
 import { verifyOwnerPassword } from "@/app/actions";
 import { OwnerPasswordDialog } from "@/components/shared/OwnerPasswordDialog";
@@ -13,6 +13,7 @@ import { DELIVERY_STATUSES, DELIVERY_STYLES } from "@/lib/orders";
 import { DateRangeCalendar, fromDateKey, shortDay, toDateKey } from "@/components/shared/DateRangeCalendar";
 import { buildAnalytics, change, periodFor, RANGES, type Ranked, type RangeKey } from "@/lib/analytics";
 import { AnalyticsBodyPlaceholder, ChartPlaceholder } from "@/components/skeletons/placeholders";
+import { CompareDialog } from "@/components/analytics/CompareDialog";
 
 const SalesTrendChart = dynamic(() => import("@/components/analytics/SalesTrendChart"), {
   ssr: false,
@@ -177,6 +178,7 @@ export function AnalyticsView({ sales, products, categories, loading }: ViewProp
   const [range, setRange] = useState<RangeKey>("30d");
   const [custom, setCustom] = useState<{ start: string; end: string } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
   const [grossProfitVisible, setGrossProfitVisible] = useState(false);
   const [askingForGrossProfit, setAskingForGrossProfit] = useState(false);
   const customButton = useRef<HTMLButtonElement>(null);
@@ -251,6 +253,25 @@ export function AnalyticsView({ sales, products, categories, loading }: ViewProp
                 setRange("custom");
                 setPickerOpen(false);
               }}
+            />
+          )}
+          <button
+            type="button"
+            onClick={() => setCompareOpen(true)}
+            disabled={loading}
+            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-foreground/80 bg-foreground px-3 py-1.5 text-xs font-semibold text-background transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            <Columns2 size={13} aria-hidden /> Compare
+          </button>
+          {compareOpen && (
+            <CompareDialog
+              open={compareOpen}
+              onClose={() => setCompareOpen(false)}
+              sales={sales}
+              products={products}
+              categories={categories}
+              grossProfitVisible={grossProfitVisible}
+              onGrossProfitVisible={setGrossProfitVisible}
             />
           )}
         </div>
