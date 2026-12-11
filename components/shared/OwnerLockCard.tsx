@@ -7,12 +7,9 @@ import { getOwnerAccess, lockOwnerPages, unlockOwnerPages } from "@/app/actions"
 import { Button } from "@/components/shared/Button";
 import { Modal } from "@/components/shared/Modal";
 import { mutate } from "@/lib/mutate";
-import { ownerLockChanged, readOwnerUntil, useOwnerUnlocked } from "@/lib/ownerLock";
+import { ownerLockChanged, useOwnerUnlocked } from "@/lib/ownerLock";
 import { invalidateAll } from "@/lib/resourceCache";
 import { cn } from "@/lib/utils";
-
-const formatUntil = (until: number) =>
-  new Date(until).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
 
 /**
  * Settings → Dashboard & Analytics: a switch that shows them on this device
@@ -50,8 +47,6 @@ export function OwnerLockCard() {
       ownerLockChanged();
     }
   }
-
-  const until = unlocked ? readOwnerUntil() : null;
 
   return (
     <section aria-labelledby="owner-lock-title" className="bg-card border border-border/80 rounded-2xl shadow-sm p-5 sm:p-6">

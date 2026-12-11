@@ -13,10 +13,13 @@ const batched = <K extends ResourceKey>(key: K) => defineResource(key, () => bat
  * order list or a save is why new website orders used to show up late.
  */
 async function fetchNotifications(): Promise<ResourceData["notifications"]> {
-  const res = await fetch("/api/notifications", { cache: "no-store" });
-  if (!res.ok) {
-    throw new ResourceLoadError(res.status === 401 ? "Your session has expired. Please sign in again." : "Could not load notifications.");
+  // Signed out, the proxy answers with a redirect to the sign-in page (not the
+  // route's own 401). Followed, that page's HTML would fail to parse as JSON.
+  const res = await fetch("/api/notifications", { cache: "no-store", redirect: "manual" });
+  if (res.status === 401 || res.type === "opaqueredirect") {
+    throw new ResourceLoadError("Your session has expired. Please sign in again.");
   }
+  if (!res.ok) throw new ResourceLoadError("Could not load notifications.");
   const rows = (await res.json()) as (Omit<ResourceData["notifications"][number], "createdAt"> & { createdAt: string })[];
   return rows.map(n => ({ ...n, createdAt: new Date(n.createdAt) }));
 }

@@ -195,6 +195,13 @@ export const WEBSITE_ORDER_DELETED = "Website Order Deleted";
 export const deletedOrderDetails = (orderId: string, invoiceNumber: string) =>
   `${orderId} (${invoiceNumber}) was deleted in Karmify, so it won't be imported again.`;
 
+/** Title of the notice for a website order that asks for more than is in stock. */
+export const WEBSITE_ORDER_SHORT = "Website order short of stock";
+
+/** The notice's text: which lines weren't fully in stock when the order came in. */
+export const shortStockMessage = (orderId: string, invoiceNumber: string, shortItems: string[]) =>
+  `${orderId} (${invoiceNumber}) needs ${shortItems.join(", ")} that wasn't in stock, so only what was on the shelf was taken. If it's a pre-order, pack it when the stock arrives; otherwise let the customer know.`;
+
 /** Website order numbers deleted in Karmify. */
 export async function deletedWebsiteOrderIds(storeId: string) {
   const logs = await db.activityLog.findMany({ where: { storeId, action: WEBSITE_ORDER_DELETED }, select: { details: true } });
@@ -303,7 +310,16 @@ export function importWebsiteOrder(storeId: string, warehouseId: string, row: We
     // Keep inventory honest: deduct stock for matched products, mirroring
     // POS sales. Lenient on purpose — a missing/short stock row must not
     // block the import, since the sale already happened on the website.
-    for (const item of itemsData) {
+    // Lines the shelf can't fully cover (pre-orders, or two shoppers taking the
+    // last one at once): what's there is taken, and staff are told the rest.
+    const shortItems: string[] = [];
+    const noteShort = (index: number, missing: number) => {
+      const line = row.items[index];
+      const variant = variantOf(line);
+      shortItems.push(`${missing} × ${line.name}${variant ? ` (${variant})` : ""}`);
+    };
+
+    for (const [index, item] of itemsData.entries()) {
       if (!item.matched) continue;
 
       // A size Karmify doesn't have: taking from the total alone would make it
@@ -316,6 +332,7 @@ export function importWebsiteOrder(storeId: string, warehouseId: string, row: We
         // Read again: an earlier line of this same order may have taken from it.
         const current = await tx.productVariant.findUnique({ where: { id: item.variantId }, select: { quantity: true } });
         deduct = Math.min(current?.quantity ?? 0, item.quantity);
+        if (deduct < item.quantity) noteShort(index, item.quantity - Math.max(deduct, 0));
         if (deduct <= 0) continue;
         await tx.productVariant.update({ where: { id: item.variantId }, data: { quantity: { decrement: deduct } } });
         await syncStockTotal(tx, storeId, item.productId, warehouseId);
@@ -323,8 +340,9 @@ export function importWebsiteOrder(storeId: string, warehouseId: string, row: We
         const stock = await tx.stock.findUnique({
           where: { productId_warehouseId: { productId: item.productId, warehouseId } },
         });
-        if (!stock || stock.quantity <= 0) continue;
-        deduct = Math.min(stock.quantity, item.quantity);
+        deduct = Math.min(stock?.quantity ?? 0, item.quantity);
+        if (deduct < item.quantity) noteShort(index, item.quantity - Math.max(deduct, 0));
+        if (!stock || deduct <= 0) continue;
         await tx.stock.update({
           where: { id: stock.id },
           data: { quantity: { decrement: deduct } },
@@ -343,6 +361,12 @@ export function importWebsiteOrder(storeId: string, warehouseId: string, row: We
       });
     }
 
-    return { invoiceNumber, unmatchedItems, unmatchedNames: [...new Set(unmatchedNames)], missingSizes: [...new Set(missingSizes)] };
+    return {
+      invoiceNumber,
+      unmatchedItems,
+      unmatchedNames: [...new Set(unmatchedNames)],
+      missingSizes: [...new Set(missingSizes)],
+      shortItems,
+    };
   }, { timeout: 20_000, maxWait: 10_000 });
 }

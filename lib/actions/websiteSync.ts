@@ -2,9 +2,16 @@
 
 import { db } from "@/lib/db";
 import { requireTenant } from "@/lib/tenant";
-import { getDefaultWarehouseIdFor, logActivity } from "@/lib/actions/helpers";
+import { getDefaultWarehouseIdFor, logActivity, notify } from "@/lib/actions/helpers";
 import { guarded, UserError } from "@/lib/actions/result";
-import { deletedWebsiteOrderIds, describeItems, importWebsiteOrder, type WebsiteOrderRow } from "@/lib/websiteOrders";
+import {
+  deletedWebsiteOrderIds,
+  describeItems,
+  importWebsiteOrder,
+  shortStockMessage,
+  WEBSITE_ORDER_SHORT,
+  type WebsiteOrderRow,
+} from "@/lib/websiteOrders";
 import { revalidatePath } from "next/cache";
 
 // The karmalu website lives in its OWN Supabase project (not this app's DB),
@@ -15,31 +22,46 @@ import { revalidatePath } from "next/cache";
 const KARMALU_SUPABASE_URL = process.env.KARMALU_SUPABASE_URL;
 const KARMALU_SUPABASE_SERVICE_ROLE_KEY = process.env.KARMALU_SUPABASE_SERVICE_ROLE_KEY;
 
+// Supabase answers at most 1000 rows per request, so the orders are read in
+// pages: one request for "everything" silently stopped at the 1000th order.
+const PAGE_SIZE = 1000;
+const MAX_PAGES = 50;
+
 async function fetchKarmaluOrders(): Promise<WebsiteOrderRow[]> {
   if (!KARMALU_SUPABASE_URL || !KARMALU_SUPABASE_SERVICE_ROLE_KEY) {
     throw new UserError("Website sync isn't configured on this server yet.");
   }
-  let res: Response;
-  try {
-    res = await fetch(
-      `${KARMALU_SUPABASE_URL}/rest/v1/orders?select=*&order=created_at.asc`,
-      {
-        headers: {
-          apikey: KARMALU_SUPABASE_SERVICE_ROLE_KEY,
-          Authorization: `Bearer ${KARMALU_SUPABASE_SERVICE_ROLE_KEY}`,
-        },
-        cache: "no-store",
-      }
-    );
-  } catch (err) {
-    console.error("[website-sync] orders request failed", err);
-    throw new UserError("Could not reach the website's orders. Please try again shortly.");
+  const rows: WebsiteOrderRow[] = [];
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const from = page * PAGE_SIZE;
+    let res: Response;
+    try {
+      res = await fetch(
+        // order_id breaks ties, so a page boundary never skips or repeats an order.
+        `${KARMALU_SUPABASE_URL}/rest/v1/orders?select=*&order=created_at.asc,order_id.asc`,
+        {
+          headers: {
+            apikey: KARMALU_SUPABASE_SERVICE_ROLE_KEY,
+            Authorization: `Bearer ${KARMALU_SUPABASE_SERVICE_ROLE_KEY}`,
+            Range: `${from}-${from + PAGE_SIZE - 1}`,
+          },
+          cache: "no-store",
+        }
+      );
+    } catch (err) {
+      console.error("[website-sync] orders request failed", err);
+      throw new UserError("Could not reach the website's orders. Please try again shortly.");
+    }
+    if (!res.ok) {
+      console.error("[website-sync] orders request failed", res.status, await res.text());
+      throw new UserError("Could not reach the website's orders. Please try again shortly.");
+    }
+    const batch = (await res.json()) as WebsiteOrderRow[];
+    rows.push(...batch);
+    if (batch.length < PAGE_SIZE) return rows;
   }
-  if (!res.ok) {
-    console.error("[website-sync] orders request failed", res.status, await res.text());
-    throw new UserError("Could not reach the website's orders. Please try again shortly.");
-  }
-  return res.json();
+  console.warn(`[website-sync] stopped after ${MAX_PAGES * PAGE_SIZE} website orders`);
+  return rows;
 }
 
 async function getUnimportedOrders(storeId: string) {
@@ -85,6 +107,9 @@ async function runWebsiteOrderSync() {
         // Sale items have no size/colour/note fields, so record them for packing.
         const note = row.notes?.trim() ? ` Customer note: "${row.notes.trim().slice(0, 300)}"` : "";
         await logActivity(tenant, "Website Order Received", `${row.order_id} saved as ${result.invoiceNumber}: ${describeItems(row.items)}.${note}`);
+        if (result.shortItems.length > 0) {
+          await notify(storeId, WEBSITE_ORDER_SHORT, shortStockMessage(row.order_id, result.invoiceNumber, result.shortItems), "warning");
+        }
       }
     } catch (err) {
       console.error("[website-sync] failed to import order", row.order_id, err);

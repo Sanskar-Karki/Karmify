@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { getDefaultWarehouseIdFor, logActivity, notify } from "@/lib/actions/helpers";
 import { WEBSITE_ORDER_NOTIFICATION } from "@/lib/orders";
-import { describeItems, importWebsiteOrder, isWebsiteOrder } from "@/lib/websiteOrders";
+import { describeItems, importWebsiteOrder, isWebsiteOrder, shortStockMessage, WEBSITE_ORDER_SHORT } from "@/lib/websiteOrders";
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
@@ -43,6 +43,9 @@ export async function POST(request: Request) {
       `${order.customer_name} placed ${order.order_id} on the website (${saved.invoiceNumber}): ${items}.${note}`,
       "info"
     );
+    if (saved.shortItems.length > 0) {
+      await notify(storeId, WEBSITE_ORDER_SHORT, shortStockMessage(order.order_id, saved.invoiceNumber, saved.shortItems), "warning");
+    }
     if (saved.missingSizes.length > 0) {
       await notify(
         storeId,
