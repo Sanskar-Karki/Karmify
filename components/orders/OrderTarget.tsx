@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { CalendarDays, Pencil, Target, Trash2 } from "lucide-react";
+import { CalendarDays, CircleCheck, Pencil, Target, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { getOrderTargets, setOrderTarget } from "@/app/actions";
 import { Modal } from "@/components/shared/Modal";
@@ -10,6 +10,7 @@ import { Pulse } from "@/components/shared/Pulse";
 import { DateRangeCalendar, shortDay } from "@/components/shared/DateRangeCalendar";
 import { nepalDayKey, nepalParts, nepalStartOfDay, nepalStartOfMonth, nepalTodayKey } from "@/lib/nepalTime";
 import { cn } from "@/lib/utils";
+import { useOwnerUnlocked } from "@/lib/ownerLock";
 
 /** The Orders page's date filters a target can be kept for, in the order they're listed. */
 const TARGET_RANGES = [
@@ -111,12 +112,28 @@ function sortedKeys(targets: Record<string, number>) {
   return [...fixed, ...custom];
 }
 
+/**
+ * How far along a target is, as a colour: amber while getting going, blue past
+ * halfway, green once reached. Text colours are the darker shade, for contrast.
+ */
+function toneOf(count: number, target: number) {
+  const share = count / target;
+  if (share >= 1) return { fill: "from-emerald-400 to-emerald-500", text: "text-emerald-600 dark:text-emerald-400", badge: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" };
+  if (share >= 0.5) return { fill: "from-sky-400 to-sky-500", text: "text-sky-600 dark:text-sky-400", badge: "bg-sky-500/15 text-sky-700 dark:text-sky-300" };
+  return { fill: "from-amber-400 to-amber-500", text: "text-amber-600 dark:text-amber-400", badge: "bg-amber-500/15 text-amber-700 dark:text-amber-300" };
+}
+
+/** A target's bar. It fills from empty when it first shows, so progress reads at a glance. */
 function ProgressBar({ count, target, className }: { count: number; target: number; className?: string }) {
   const pct = Math.round((count / target) * 100);
-  const done = count >= target;
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setShown(true));
+    return () => cancelAnimationFrame(frame);
+  }, []);
   return (
     <span
-      className={cn("relative block h-1.5 overflow-hidden rounded-full bg-muted-foreground/20", className)}
+      className={cn("relative block h-2 overflow-hidden rounded-full bg-muted-foreground/15", className)}
       role="progressbar"
       aria-valuemin={0}
       aria-valuemax={target}
@@ -124,9 +141,24 @@ function ProgressBar({ count, target, className }: { count: number; target: numb
       aria-label={`${pct}% of the target`}
     >
       <span
-        className={cn("absolute inset-y-0 left-0 rounded-full transition-[width] duration-500", done ? "bg-emerald-500" : "bg-primary")}
-        style={{ width: `${Math.min(100, pct)}%` }}
+        className={cn(
+          "absolute inset-y-0 left-0 rounded-full bg-gradient-to-r transition-[width] duration-700 ease-out motion-reduce:transition-none",
+          toneOf(count, target).fill
+        )}
+        style={{ width: `${shown ? Math.min(100, Math.max(pct, count > 0 ? 4 : 0)) : 0}%` }}
       />
+    </span>
+  );
+}
+
+/** "60%", or "✓ 105%" once the target is reached, as a small coloured badge. */
+function PercentBadge({ count, target }: { count: number; target: number }) {
+  const pct = Math.round((count / target) * 100);
+  const done = count >= target;
+  return (
+    <span className={cn("inline-flex items-center gap-0.5 rounded-full px-1.5 py-px text-[10px] font-bold tabular-nums", toneOf(count, target).badge)}>
+      {done && <CircleCheck size={10} aria-hidden />}
+      {pct}%
     </span>
   );
 }
@@ -161,6 +193,8 @@ export function OrderTarget({ currentKey, countFor, loading }: Props) {
   const [targets, setTargets] = useState<Record<string, number> | null>(null);
   // The range the window opens on, or null when it's closed.
   const [openOn, setOpenOn] = useState<string | null>(null);
+  // Staff see the targets; only the owner (this device unlocked) can set them.
+  const canEdit = useOwnerUnlocked();
 
   useEffect(() => {
     let live = true;
@@ -175,13 +209,15 @@ export function OrderTarget({ currentKey, countFor, loading }: Props) {
   const today = nepalTodayKey();
   const shown = targets ? sortedKeys(targets).filter(k => !k.startsWith("custom:") || parseTargetKey(k).end >= today) : [];
   const item = "-mx-1 flex items-center gap-1.5 whitespace-nowrap rounded-md px-1 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  // Each saved target: a pill with its name, orders so far, bar and percent.
+  const pill = "flex items-center gap-2 whitespace-nowrap rounded-full border border-border/70 bg-card/70 py-0.5 pl-2.5 pr-1 transition-colors hover:border-border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
   return (
     <>
-      <button type="button" onClick={() => setOpenOn(currentKey ?? "today")} title="Add, change or delete order targets for any dates" className={item}>
+      {canEdit && <button type="button" onClick={() => setOpenOn(currentKey ?? "today")} title="Add, change or delete order targets for any dates" className={item}>
         <Target size={13} aria-hidden />
         <span className="font-semibold text-foreground underline decoration-dotted underline-offset-2">Set target</span>
-      </button>
+      </button>}
       {targets === null || loading ? (
         <Pulse className="h-3.5 w-28" />
       ) : (
@@ -196,15 +232,16 @@ export function OrderTarget({ currentKey, countFor, loading }: Props) {
             <button
               key={k}
               type="button"
-              onClick={() => setOpenOn(k)}
-              aria-label={`${labelOf(k)}, ${datesText(k)}: ${count.toLocaleString()} of ${target.toLocaleString()} orders, ${pct}%. Change the target.`}
+              // Staff: tapping just shows the dates (the tooltip), nothing to change.
+              onClick={() => { if (canEdit) setOpenOn(k); }}
+              aria-label={`${labelOf(k)}, ${datesText(k)}: ${count.toLocaleString()} of ${target.toLocaleString()} orders, ${pct}%.${canEdit ? " Change the target." : ""}`}
               aria-current={current ? "true" : undefined}
-              className={cn(item, "group relative", current && "bg-muted text-foreground")}
+              className={cn(pill, "group relative", current && "border-foreground/25 bg-muted text-foreground")}
             >
               {/* Hovering (or tabbing to) a target shows its first and last day. */}
               <span
                 role="tooltip"
-                className="pointer-events-none absolute left-0 top-full z-30 mt-1.5 hidden whitespace-nowrap rounded-lg border bg-popover px-2.5 py-1.5 text-left text-[11px] font-normal text-popover-foreground shadow-lg group-hover:block group-focus-visible:block"
+                className="pointer-events-none absolute left-0 top-full z-30 mt-1.5 hidden whitespace-nowrap rounded-lg border bg-popover px-2.5 py-1.5 text-left text-[11px] font-normal text-popover-foreground shadow-lg group-hover:block group-focus:block"
               >
                 <span className="block font-semibold">{datesText(k)}</span>
                 <span className="block text-muted-foreground">
@@ -212,17 +249,18 @@ export function OrderTarget({ currentKey, countFor, loading }: Props) {
                 </span>
                 {skipped && <span className="block text-muted-foreground">Not counted: {skipped}</span>}
               </span>
-              <span className={cn(current && "font-semibold")}>{labelOf(k)}</span>
-              <span className="font-bold text-foreground tabular-nums">
-                {count.toLocaleString()}/{target.toLocaleString()}
+              <span className={cn("font-medium", current && "font-semibold")}>{labelOf(k)}</span>
+              <span className="tabular-nums">
+                <span className="font-bold text-foreground">{count.toLocaleString()}</span>
+                <span className="text-muted-foreground">/{target.toLocaleString()}</span>
               </span>
-              <ProgressBar count={count} target={target} className="w-14 sm:w-16" />
-              <span className={cn("font-semibold tabular-nums", count >= target && "text-emerald-600 dark:text-emerald-400")}>{pct}%</span>
+              <ProgressBar count={count} target={target} className="w-16 sm:w-20" />
+              <PercentBadge count={count} target={target} />
             </button>
           );
         })
       )}
-      {openOn && targets && (
+      {openOn && targets && canEdit && (
         <TargetsDialog targets={targets} onChange={setTargets} onClose={() => setOpenOn(null)} startKey={openOn} countFor={countFor} />
       )}
     </>
@@ -342,7 +380,6 @@ function TargetsDialog({ targets, onChange, onClose, startKey, countFor }: {
               const { count } = counted;
               const skipped = skippedText(counted);
               const target = targets[k];
-              const pct = Math.round((count / target) * 100);
               return (
                 <li key={k} className={cn("flex items-center gap-3 px-3 py-2.5", k === key && "bg-muted/50")}>
                   <div className="min-w-0 flex-1">
@@ -351,12 +388,17 @@ function TargetsDialog({ targets, onChange, onClose, startKey, countFor }: {
                         <span className="block truncate text-sm font-semibold">{labelOf(k)}</span>
                         <span className="block truncate text-[11px] text-muted-foreground">{datesText(k)}</span>
                       </span>
-                      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                        <span className="font-bold text-foreground">{count.toLocaleString()}</span>/{target.toLocaleString()} ·{" "}
-                        <span className={cn(count >= target && "font-semibold text-emerald-600 dark:text-emerald-400")}>{pct}%</span>
+                      <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+                        <span><span className="font-bold text-foreground">{count.toLocaleString()}</span>/{target.toLocaleString()}</span>
+                        <PercentBadge count={count} target={target} />
                       </span>
                     </div>
-                    <ProgressBar count={count} target={target} className="mt-1.5 w-full" />
+                    <ProgressBar count={count} target={target} className="mt-2 h-2.5 w-full" />
+                    <p className={cn("mt-1 text-[11px] font-medium", toneOf(count, target).text)}>
+                      {count >= target
+                        ? `Target reached${count > target ? ` · ${(count - target).toLocaleString()} over` : ""}`
+                        : `${(target - count).toLocaleString()} to go`}
+                    </p>
                     {skipped && <p className="mt-1 text-[11px] text-muted-foreground">Not counted: {skipped}</p>}
                   </div>
                   <button type="button" onClick={() => choose(k)} title="Change this target" aria-label={`Change the target for ${labelOf(k)}`} className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">

@@ -2,11 +2,15 @@
 
 import { db } from "@/lib/db";
 import { requireTenant } from "@/lib/tenant";
+import { cookies } from "next/headers";
 import { guarded, UserError } from "@/lib/actions/result";
+import { verifyOwnerToken } from "@/lib/ownerAccess";
+import { OWNER_COOKIE } from "@/lib/ownerPaths";
 
 // Order targets on the Orders page: how many orders the shop aims for in a
 // date range. One per range (today, this week, a picked span of days), kept
-// for the whole shop so every device shows the same target.
+// for the whole shop so every device shows the same target. Everyone sees them;
+// only the owner (a device unlocked with the owner password) can set them.
 
 const PRESET_KEYS = new Set(["today", "yesterday", "3days", "7days", "week", "30days", "month", "lastmonth"]);
 const CUSTOM_KEY = /^custom:\d{4}-\d{2}-\d{2}:\d{4}-\d{2}-\d{2}$/;
@@ -40,6 +44,10 @@ export async function setOrderTarget(key: string, target: number | null) {
       throw new UserError("The target must be a whole number of orders, 1 or more.");
     }
     const tenant = await requireTenant();
+    const jar = await cookies();
+    if (!(await verifyOwnerToken(jar.get(OWNER_COOKIE)?.value))) {
+      throw new UserError("Only the owner can set targets. Unlock Dashboard and Analytics on this device with the owner password first.");
+    }
     return db.$transaction(async tx => {
       const store = await tx.store.findUnique({ where: { id: tenant.storeId }, select: { orderTargets: true } });
       const targets = cleanTargets(store?.orderTargets);

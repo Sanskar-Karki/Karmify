@@ -97,22 +97,9 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
   const ownerUnlocked = useOwnerUnlocked();
   const stats = useMemo(() => {
     if (!history) return null;
-    let sold = 0, revenue = 0, pr = 0, returned = 0;
-    for (const line of history.lines) {
-      if (line.sale.deliveryStatus === "CANCELLED") continue;
-      const kept = line.quantity - line.returnedQty;
-      returned += line.returnedQty;
-      if (line.sale.kind === "pr") pr += kept;
-      else {
-        sold += kept;
-        revenue += kept * line.unitPrice;
-      }
-    }
-    // Returns without an order (Return button) count too; returns on orders are counted above.
-    returned += history.movements.filter(m => m.type === "RETURNED" && !m.referenceId).reduce((sum, m) => sum + m.quantity, 0);
+    // Totals come from the server over every order, not just the newest lines listed.
     const lastIn = history.movements.find(m => m.type === "STOCK_IN");
-    const restocked = history.movements.filter(m => m.type === "STOCK_IN").reduce((sum, m) => sum + m.quantity, 0);
-    return { sold, revenue, pr, returned, lastIn: lastIn ? new Date(lastIn.createdAt) : null, restocked };
+    return { ...history.totals, lastIn: lastIn ? new Date(lastIn.createdAt) : null };
   }, [history]);
 
   async function afterRestock() {
@@ -213,7 +200,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
       <section className={`grid grid-cols-2 gap-3 sm:grid-cols-3 ${ownerUnlocked ? "lg:grid-cols-6" : "lg:grid-cols-5"}`} aria-label="Product summary">
         {[
           { label: "In stock", value: String(total), note: low.length ? `${low.length} low` : `Alert below ${product.minStockLevel}`, warn: low.length > 0 },
-          { label: "Sold", value: stats ? String(stats.sold) : null, note: "Units, cancelled left out" },
+          { label: "Sold", value: stats ? String(stats.sold) : null, note: "Real sales: no exchanges or returns" },
           ...(ownerUnlocked ? [{ label: "Revenue", value: stats ? formatNPR(stats.revenue) : null, note: "From units sold" }] : []),
           { label: "Given as PR", value: stats ? String(stats.pr) : null, note: "Free, no money in" },
           { label: "Returned", value: stats ? String(stats.returned) : null, note: "Put back in stock" },

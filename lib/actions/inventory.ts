@@ -6,6 +6,7 @@ import { requireTenant } from "@/lib/tenant";
 import { getDefaultWarehouseIdFor, logActivity, notify } from "@/lib/actions/helpers";
 import { guarded, UserError } from "@/lib/actions/result";
 import { isIgnored } from "@/lib/lowStock";
+import { isRealOrder } from "@/lib/orders";
 import { syncStockTotal } from "@/lib/variants";
 import { revalidatePath } from "next/cache";
 
@@ -292,7 +293,7 @@ export async function getProductHistory(productId: string) {
     const exists = await db.product.findFirst({ where: { id: productId, storeId }, select: { id: true } });
     if (!exists) throw new UserError("That product no longer exists.");
 
-    const [movements, lines] = await Promise.all([
+    const [movements, lines, allLines, stockIn, looseReturns] = await Promise.all([
       db.stockMovement.findMany({
         where: { storeId, productId },
         orderBy: { createdAt: "desc" },
@@ -313,8 +314,28 @@ export async function getProductHistory(productId: string) {
           },
         },
       }),
+      // The lists above show the newest only; the totals below count every order.
+      db.saleItem.findMany({
+        where: { productId, sale: { storeId } },
+        select: { quantity: true, returnedQty: true, unitPrice: true, sale: { select: { deliveryStatus: true, kind: true, exchange: true } } },
+      }),
+      db.stockMovement.aggregate({ where: { storeId, productId, type: "STOCK_IN" }, _sum: { quantity: true } }),
+      db.stockMovement.aggregate({ where: { storeId, productId, type: "RETURNED", referenceId: null }, _sum: { quantity: true } }),
     ]);
-    return { movements, lines };
+    // Sold counts real sales only, as Analytics and Items sold do: not cancelled,
+    // PR, exchange (its piece replaces one already sold) or returned orders.
+    let sold = 0, revenue = 0, pr = 0, returned = looseReturns._sum.quantity ?? 0;
+    for (const line of allLines) {
+      if (line.sale.deliveryStatus === "CANCELLED") continue;
+      returned += line.returnedQty;
+      if (line.sale.kind === "pr") pr += line.quantity - line.returnedQty;
+      else if (isRealOrder(line.sale)) {
+        sold += line.quantity;
+        revenue += line.quantity * line.unitPrice;
+      }
+    }
+    const totals = { sold, revenue, pr, returned, restocked: stockIn._sum.quantity ?? 0 };
+    return { movements, lines, totals };
   });
 }
 

@@ -18,7 +18,7 @@ import { Pulse } from "@/components/shared/Pulse";
 import { ActivityRowPlaceholder, ChartPlaceholder, LowStockRowPlaceholder } from "@/components/skeletons/placeholders";
 import { useResources } from "@/lib/useResources";
 import { resources } from "@/lib/resources";
-import { countsAsOrder, countsAsSale, customerKey, DELIVERY_STATUSES, DELIVERY_STYLES, itemName, saleRevenue } from "@/lib/orders";
+import { countsAsSale, customerKey, DELIVERY_STATUSES, DELIVERY_STYLES, isRealOrder, itemName, saleRevenue } from "@/lib/orders";
 import { COURIER_FINAL_STATUSES, courierCodAmount } from "@/lib/courier";
 import { buildBuckets, RangeSelector, type RangeKey } from "@/components/dashboard/RangeSelector";
 import { ItemsSold } from "@/components/dashboard/ItemsSold";
@@ -146,9 +146,9 @@ export default function Dashboard() {
     for (const sale of sales) {
       const t = new Date(sale.createdAt).getTime();
       const counts = countsAsSale(sale);
-      // An exchange's money counts, but it isn't one more order. Cancelled and PR
-      // orders aren't sales, so they're left out of every count, as on the POS.
-      const newOrder = countsAsOrder(sale);
+      // An exchange's money counts, but it isn't one more order. Cancelled, PR and
+      // returned orders aren't sales, so they're left out of every count, as on the POS.
+      const newOrder = isRealOrder(sale);
       if (t >= todayStart.getTime()) {
         if (newOrder) todayOrders += 1;
         if (newOrder && sale.source === "website") todayWebsite += 1;
@@ -234,12 +234,12 @@ export default function Dashboard() {
         label: b.label,
         amount: inBucket.reduce((sum, s) => sum + saleRevenue(s), 0),
         // The orders behind the bar: exchanges add money but aren't new orders.
-        orders: inBucket.filter(countsAsOrder).length,
+        orders: inBucket.filter(isRealOrder).length,
       };
     });
 
     const revenue = counted.reduce((sum, s) => sum + saleRevenue(s), 0);
-    const orders = counted.filter(countsAsOrder).length;
+    const orders = counted.filter(isRealOrder).length;
     const pipeline = PIPELINE.map(p => ({ ...p, count: inPeriod.filter(s => s.deliveryStatus === p.key).length }));
 
     return {

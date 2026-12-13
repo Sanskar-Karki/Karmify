@@ -56,8 +56,30 @@ export const countsAsSale = (sale: { deliveryStatus?: string | null; kind?: stri
  * the courier. A website order's total already includes delivery, so it comes off;
  * a shop order's total never includes it.
  */
-export const saleRevenue = (sale: { totalAmount: number; deliveryAmount?: number | null; source?: string | null }) =>
-  sale.source === "website" ? Math.max(0, sale.totalAmount - (sale.deliveryAmount ?? 0)) : sale.totalAmount;
+export const saleRevenue = (sale: ExchangeMoney & { totalAmount: number; source?: string | null; deliveryStatus?: string | null }) =>
+  isReturnedOrder(sale) ? 0
+    : exchangeCodRevenue(sale) ?? (sale.source === "website" ? Math.max(0, sale.totalAmount - (sale.deliveryAmount ?? 0)) : sale.totalAmount);
+
+/**
+ * An order that came back (or is on its way back): it wasn't a sale, so it brings
+ * in no revenue. An exchange is different: Upaya ends a finished swap as
+ * "returned" when the old items reach us, so exchanges never count as returned here.
+ */
+export const isReturnedOrder = (sale: { deliveryStatus?: string | null; exchange?: unknown }) =>
+  (sale.deliveryStatus === "RETURNED" || sale.deliveryStatus === "RETURN_PROCESS") &&
+  !(sale.exchange !== null && typeof sale.exchange === "object");
+
+type ExchangeMoney = { exchange?: unknown; paymentMethod?: string | null; codAmount?: number | null; deliveryAmount?: number | null };
+
+/**
+ * An exchange collected by COD brings in only what the customer pays at the door
+ * beyond the delivery charge (usually nothing: they pay just the delivery). Null for
+ * any other order, whose revenue is worked out the usual way.
+ */
+export function exchangeCodRevenue(sale: ExchangeMoney): number | null {
+  if (sale.exchange === null || typeof sale.exchange !== "object" || sale.paymentMethod !== "COD") return null;
+  return Math.max(0, (sale.codAmount ?? 0) - (sale.deliveryAmount ?? 0));
+}
 
 /** An exchange order: it replaces items from an earlier order (lib/exchange.ts). */
 export const isExchangeOrder = (sale: { exchange?: unknown }) =>

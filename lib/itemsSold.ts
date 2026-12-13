@@ -4,7 +4,7 @@
 // Plain data, so the page and tests can share it.
 
 import { channelOf } from "@/lib/analytics";
-import { countsAsOrder, countsAsSale, saleRevenue } from "@/lib/orders";
+import { countsAsSale, isRealOrder, saleRevenue } from "@/lib/orders";
 import { nepalDayStart, nepalStartOfDay } from "@/lib/nepalTime";
 
 export type SoldSale = {
@@ -55,9 +55,9 @@ export function soldPeriodRange(period: SoldPeriod, picked?: PickedDays | null, 
 }
 
 /**
- * Pieces sold per product in [start, end). Cancelled and PR orders are left
- * out. An exchange's money counts but its piece doesn't, since it only replaces
- * one coming back. So `orders` and `revenue` are what "Orders today" and
+ * Pieces sold per product in [start, end). Cancelled, PR and returned orders
+ * are left out. An exchange's money counts but its piece doesn't, since it only
+ * replaces one coming back. So `orders` and `revenue` are what "Orders today" and
  * "Sales today" show for today.
  */
 export function itemsSold(sales: SoldSale[], range: { start: Date; end: Date }) {
@@ -68,7 +68,8 @@ export function itemsSold(sales: SoldSale[], range: { start: Date; end: Date }) 
     const t = new Date(sale.createdAt).getTime();
     if (!countsAsSale(sale) || t < from || t >= to) continue;
     revenue += saleRevenue(sale);
-    if (!countsAsOrder(sale)) continue;
+    // Exchanges add money but not pieces or orders; returned orders weren't sold at all.
+    if (!isRealOrder(sale)) continue;
     orders += 1;
     const inShop = channelOf(sale) === "store";
     for (const item of sale.items) {

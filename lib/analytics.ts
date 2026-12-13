@@ -1,5 +1,5 @@
 import { PAY_VIA_LABEL, readPayments } from "@/lib/payments";
-import { countsAsOrder, countsAsSale, customerKey, itemOptions } from "@/lib/orders";
+import { countsAsOrder, countsAsSale, customerKey, exchangeCodRevenue, isRealOrder, isReturnedOrder, itemOptions } from "@/lib/orders";
 import { addDaysTo, formatNepalDate, nepalParts, nepalStartOfDay, nepalStartOfHour, nepalStartOfMonth } from "@/lib/nepalTime";
 
 // Sales analytics, worked out in the browser from the orders Karmify already
@@ -115,8 +115,13 @@ export function periodFor(key: RangeKey, now: Date, earliest: Date | null, custo
 }
 
 /** Product sales on an order: line prices less the order's discount. Delivery is counted separately. */
-export const goodsValue = (sale: Pick<AnalyticsSale, "items" | "discount">) =>
-  sale.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0) - (sale.discount || 0);
+export const goodsValue = (sale: Pick<AnalyticsSale, "items" | "discount"> & Partial<Pick<AnalyticsSale, "exchange" | "paymentMethod" | "codAmount" | "deliveryAmount">>) =>
+  // An exchange paid by COD counts only what's collected beyond the delivery charge.
+  exchangeCodRevenue(sale) ?? sale.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0) - (sale.discount || 0);
+
+/** What a sale adds to sales figures: nothing for an order that came back (it wasn't a sale). */
+export const salesValue = (sale: Parameters<typeof goodsValue>[0] & Pick<AnalyticsSale, "deliveryStatus">) =>
+  isReturnedOrder(sale) ? 0 : goodsValue(sale);
 
 const isReturn = (status: string) => status === "RETURNED" || status === "RETURN_PROCESS";
 
@@ -134,10 +139,13 @@ function totalsFor(sales: AnalyticsSale[], costOf: Map<string, number>, orderCou
   let goods = 0, units = 0, cost = 0, unitsWithoutCost = 0, discounts = 0, delivery = 0, returns = 0, returnedOrders = 0, awaiting = 0, repeatOrders = 0;
   for (const sale of counted) {
     const value = goodsValue(sale);
-    goods += value;
+    // Returned orders aren't sales: their value is shown as returns instead.
+    goods += salesValue(sale);
     discounts += sale.discount || 0;
     delivery += sale.deliveryAmount || 0;
-    for (const item of sale.items) {
+    // Pieces (and their cost) only from real sales: an exchange's piece replaces one
+    // already counted, and a returned order's pieces came back.
+    for (const item of isRealOrder(sale) ? sale.items : []) {
       units += item.quantity;
       const unitCost = costOf.get(item.productId) ?? 0;
       if (unitCost > 0) cost += unitCost * item.quantity;
@@ -235,7 +243,7 @@ function channelTotals(sales: AnalyticsSale[]) {
   for (const sale of sales.filter(countsAsSale)) {
     const key = channelOf(sale);
     const row = out.get(key) ?? { sales: 0, orders: 0 };
-    row.sales += goodsValue(sale);
+    row.sales += salesValue(sale);
     if (countsAsOrder(sale)) row.orders += 1;
     out.set(key, row);
   }
@@ -366,7 +374,7 @@ export function buildAnalytics(
   for (const sale of counted) {
     const i = index.get(bucketStart(new Date(sale.createdAt), period.bucket).getTime());
     if (i === undefined) continue;
-    trend[i].sales += goodsValue(sale);
+    trend[i].sales += salesValue(sale);
     if (countsAsOrder(sale)) trend[i].orders += 1;
   }
   if (before && period.prevStart) {
@@ -375,7 +383,7 @@ export function buildAnalytics(
     const prevIndex = new Map(prevBuckets.map((t, i) => [t, i]));
     for (const sale of before.filter(countsAsSale)) {
       const i = prevIndex.get(bucketStart(new Date(sale.createdAt), period.bucket).getTime());
-      if (i !== undefined && i < trend.length) trend[i].previous = (trend[i].previous ?? 0) + goodsValue(sale);
+      if (i !== undefined && i < trend.length) trend[i].previous = (trend[i].previous ?? 0) + salesValue(sale);
     }
   }
 
@@ -384,19 +392,23 @@ export function buildAnalytics(
   const weekdayCounts = WEEKDAYS.map(() => 0);
   const hourCounts = Array.from({ length: 24 }, () => 0);
   for (const sale of counted) {
-    const value = goodsValue(sale);
+    const value = salesValue(sale);
     // An exchange adds its money to each ranking, but not one more order.
     const order = countsAsOrder(sale) ? 1 : 0;
     const lines = sale.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0) || 1;
-    for (const item of sale.items) {
+    // Pieces sold count real sales only, as on the product page and Items sold: an
+    // exchange adds its money but not its piece, a returned order adds neither.
+    const real = isRealOrder(sale);
+    for (const item of real || value > 0 ? sale.items : []) {
       // The order discount is shared across its lines by value.
       const lineValue = item.quantity * item.unitPrice * (value / lines);
-      add(productMap, item.productId, item.product.name, lineValue, item.quantity);
+      const pieces = real ? item.quantity : 0;
+      add(productMap, item.productId, item.product.name, lineValue, pieces);
       const categoryId = categoryOf.get(item.productId);
-      add(categoryMap, categoryId ?? "none", categoryName.get(categoryId ?? "") ?? "Uncategorised", lineValue, item.quantity);
+      add(categoryMap, categoryId ?? "none", categoryName.get(categoryId ?? "") ?? "Uncategorised", lineValue, pieces);
       const { size, color } = itemOptions(item);
-      if (size) add(sizeMap, size.toUpperCase(), size.toUpperCase(), item.quantity);
-      if (color) add(colourMap, color.toLowerCase(), titleCase(color), item.quantity);
+      if (size && real) add(sizeMap, size.toUpperCase(), size.toUpperCase(), pieces);
+      if (color && real) add(colourMap, color.toLowerCase(), titleCase(color), pieces);
     }
     add(brandMap, sale.brand ?? "none", sale.brand === "decor" ? "Living & Decor" : sale.brand === "originals" ? "Originals" : "Not set", value, order);
     const parts = sale.paymentMethod === "COD" ? null : readPayments(sale.payments);

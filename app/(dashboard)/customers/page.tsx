@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import {
   Search, Users, ChevronRight, Plus, Edit2, X, Calendar, Globe, Trash2,
   ShoppingBag, Wallet, Truck, Tag, Receipt, ClipboardList, ArchiveRestore,
-  CalendarClock, CalendarDays, Hourglass, ArrowLeft,
+  CalendarClock, CalendarDays, Hourglass, ArrowLeft, Info,
 } from "lucide-react";
 import { RecentlyDeletedDialog } from "@/components/orders/RecentlyDeletedDialog";
 import { FutureOrdersTable, futureCounts, useFutureOrders } from "@/components/orders/FutureOrdersTable";
@@ -179,6 +179,63 @@ function orderTypeOf(sale: Sale): OrderType {
   return "delivery";
 }
 
+/** The rows the orders count leaves out ("6 exchanges", "5 PR"…); empty when every row is a real order. */
+function leftOutParts(c: { exchanges: number; pr: number; returned: number; cancelled: number }) {
+  return [
+    c.exchanges && `${c.exchanges} exchange${c.exchanges === 1 ? "" : "s"}`,
+    c.pr && `${c.pr} PR (given free)`,
+    c.returned && `${c.returned} returned`,
+    c.cancelled && `${c.cancelled} cancelled`,
+  ].filter((part): part is string => Boolean(part));
+}
+
+/**
+ * An (i) beside the orders count: hovering it (or tapping, on a tablet) lists the
+ * rows shown that aren't counted as orders, so the numbers add up.
+ */
+function NotCountedInfo({ parts, note }: { parts: string[]; note?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="group relative flex items-center" onMouseLeave={() => setOpen(false)}>
+      <button
+        type="button"
+        onClick={() => setOpen(o => !o)}
+        onBlur={() => setOpen(false)}
+        aria-label={`Not counted as orders: ${parts.join(", ")}`}
+        aria-expanded={open}
+        className="flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <Info size={13} aria-hidden />
+      </button>
+      <span
+        role="tooltip"
+        className={cn(
+          "pointer-events-none absolute left-0 top-full z-30 mt-1.5 w-max max-w-[16rem] rounded-lg border bg-popover px-3 py-2 text-left text-[11px] text-popover-foreground shadow-lg group-hover:block",
+          open ? "block" : "hidden"
+        )}
+      >
+        <span className="mb-1 block font-semibold">Not counted as orders</span>
+        {parts.map(part => (
+          <span key={part} className="block text-muted-foreground">· {part}</span>
+        ))}
+        {note && <span className="mt-1.5 block border-t pt-1.5 text-muted-foreground">{note}</span>}
+      </span>
+    </span>
+  );
+}
+
+/** The status button for finished exchanges (status Delivered, or Returned once the old items are back). */
+const EXCHANGE_RETURNED = "exchange-returned";
+/** The status button for finished PR gifts (delivered, or handed over). */
+const PR_ORDERS = "pr-orders";
+/**
+ * Statuses whose button lists every kind of order, exchanges and PR included: what
+ * still has to go out, what's coming back, and what was called off. Delivered and
+ * Returned list real orders only, with finished exchanges and PR under their own buttons,
+ * so every order is under exactly one button and they add up to All.
+ */
+const ALL_KINDS_STATUSES: ReadonlySet<string> = new Set(["IN_PROCESS", "RETURN_PROCESS", "CANCELLED"]);
+
 const BLANK_EDIT = { customerName: "", customerPhone: "", customerAltPhone: "", customerAddress: "", codAmount: "", deliveryAmount: "", deliveryStatus: "IN_PROCESS" };
 
 /** Whether an order falls in the date filter. Days are Nepal days, whatever the device's clock is set to. */
@@ -316,8 +373,14 @@ export default function CustomersPage() {
   const byUpayaSend = sourceFilter === "upaya";
   const dateOf = useCallback((s: Sale) => (byUpayaSend ? upayaSentAt(s) ?? s.createdAt : s.createdAt), [byUpayaSend]);
 
-  // Everything except the status, so each status chip can show its own count.
-  const beforeStatus = useMemo(() => {
+  // With "All sources", Delivered and Returned list real orders only: finished exchanges
+  // and PR gifts have their own buttons. All, In Process, Return Process and Cancelled
+  // list every kind (see ALL_KINDS_STATUSES), and a search still finds them all.
+  const hideSwapsAndPR = sourceFilter === "all" && !search.trim();
+  // Everything except the status, so each status chip can show its own count. Finished
+  // exchanges (handed over or delivered, or their old items brought back: Delivered or
+  // Returned) are kept apart for their own "Exchange Returned" button.
+  const { allRows, beforeStatus, exchangesBack, prOrders } = useMemo(() => {
     const matches = searchMatcher(search);
     const rows = sales.filter(s =>
       matches(s) &&
@@ -334,18 +397,34 @@ export default function CustomersPage() {
       high: (a, b) => b.totalAmount - a.totalAmount || time(b) - time(a),
       low: (a, b) => a.totalAmount - b.totalAmount || time(b) - time(a),
     };
-    return rows.sort(by[sort] ?? by.newest);
-  }, [sales, search, dateFilter, customStart, customEnd, sourceFilter, areaFilter, valleyLive, paymentFilter, sort, dateOf]);
+    rows.sort(by[sort] ?? by.newest);
+    return {
+      allRows: rows,
+      beforeStatus: hideSwapsAndPR ? rows.filter(s => !isExchangeOrder(s) && !isPR(s)) : rows,
+      exchangesBack: rows.filter(s => isExchangeOrder(s) && (s.deliveryStatus === "RETURNED" || s.deliveryStatus === "DELIVERED")),
+      // Finished PR gifts for the PR button (one being sent or coming back is under that status).
+      prOrders: rows.filter(s => isPR(s) && !ALL_KINDS_STATUSES.has(s.deliveryStatus)),
+    };
+  }, [sales, search, dateFilter, customStart, customEnd, sourceFilter, areaFilter, valleyLive, paymentFilter, sort, dateOf, hideSwapsAndPR]);
 
+  // Each status button counts the rows it shows (with "All sources", real orders only).
   const statusCounts = useMemo(() => {
-    const counts = new Map<string, number>();
+    const counts = new Map<string, number>([["all", allRows.length]]);
     for (const s of beforeStatus) counts.set(s.deliveryStatus, (counts.get(s.deliveryStatus) ?? 0) + 1);
+    // In Process, Return Process and Cancelled list every kind of order, exchanges and PR included.
+    for (const status of ALL_KINDS_STATUSES) counts.set(status, allRows.filter(s => s.deliveryStatus === status).length);
+    counts.set(EXCHANGE_RETURNED, exchangesBack.length);
+    counts.set(PR_ORDERS, prOrders.length);
     return counts;
-  }, [beforeStatus]);
+  }, [allRows, beforeStatus, exchangesBack, prOrders]);
 
   const filtered = useMemo(
-    () => (statusFilter === "all" ? beforeStatus : beforeStatus.filter(s => s.deliveryStatus === statusFilter)),
-    [beforeStatus, statusFilter]
+    () => (statusFilter === "all" ? allRows
+      : ALL_KINDS_STATUSES.has(statusFilter) ? allRows.filter(s => s.deliveryStatus === statusFilter)
+      : statusFilter === EXCHANGE_RETURNED ? exchangesBack
+      : statusFilter === PR_ORDERS ? prOrders
+      : beforeStatus.filter(s => s.deliveryStatus === statusFilter)),
+    [allRows, beforeStatus, exchangesBack, prOrders, statusFilter]
   );
   // How many filters differ from the defaults (the search counts as one).
   const activeCount = [
@@ -387,7 +466,11 @@ export default function CustomersPage() {
     // Real orders only: not cancelled, returned, PR or exchanges (exchanges are in the revenue,
     // but aren't more orders). The same count the order targets use.
     orders: filtered.filter(isRealOrder).length,
+    // The rows left out, listed beside the count so it adds up to the rows shown.
     exchanges: filtered.filter(isExchangeOrder).length,
+    cancelled: filtered.filter(s => !isExchangeOrder(s) && s.deliveryStatus === "CANCELLED").length,
+    pr: filtered.filter(s => !isExchangeOrder(s) && s.deliveryStatus !== "CANCELLED" && isPR(s)).length,
+    returned: filtered.filter(s => !isExchangeOrder(s) && !isPR(s) && (s.deliveryStatus === "RETURNED" || s.deliveryStatus === "RETURN_PROCESS")).length,
     revenue: filtered.filter(countsAsSale).reduce((total, s) => total + saleRevenue(s), 0),
     pending: filtered.filter(s => s.deliveryStatus === "IN_PROCESS" || s.deliveryStatus === "RETURN_PROCESS").length,
     unpaid: filtered.filter(s => countsAsSale(s) && s.paymentStatus !== "PAID").length,
@@ -707,11 +790,17 @@ export default function CustomersPage() {
                   { label: "COD for Upaya to collect", val: formatNPR(upayaSummary.cod), icon: Receipt, money: true },
                 ]
               : [
-                  {
-                    label: (summary.orders === 1 ? "order" : "orders") + (summary.exchanges ? ` (+${summary.exchanges} exchange${summary.exchanges === 1 ? "" : "s"})` : ""),
-                    val: summary.orders.toLocaleString(),
-                    icon: ShoppingBag,
-                  },
+                  // With Exchanges or PR picked as the source, the first number counts those.
+                  sourceFilter === "exchange" || sourceFilter === "exchange-due" || statusFilter === EXCHANGE_RETURNED
+                    ? { label: summary.exchanges === 1 ? "exchange" : "exchanges", val: summary.exchanges.toLocaleString(), icon: ShoppingBag }
+                    : sourceFilter === "pr" || statusFilter === PR_ORDERS
+                    ? { label: summary.pr === 1 ? "PR order" : "PR orders", val: summary.pr.toLocaleString(), icon: ShoppingBag }
+                    : {
+                        label: summary.orders === 1 ? "order" : "orders",
+                        val: summary.orders.toLocaleString(),
+                        icon: ShoppingBag,
+                        notCounted: leftOutParts(summary),
+                      },
                   { label: "revenue", val: formatNPR(summary.revenue), icon: Wallet, money: true },
                   { label: "to deliver", val: summary.pending.toLocaleString(), icon: Truck },
                   { label: "unpaid", val: summary.unpaid.toLocaleString(), icon: Receipt },
@@ -722,6 +811,12 @@ export default function CustomersPage() {
                 <stat.icon size={13} aria-hidden />
                 {(showFuture ? future.rows === null : loading) ? <Pulse className="h-3.5 w-10" /> : <span className="font-bold text-foreground tabular-nums">{stat.val}</span>}
                 {stat.label}
+                {"notCounted" in stat && stat.notCounted && stat.notCounted.length > 0 && !loading && (
+                  <NotCountedInfo
+                    parts={stat.notCounted}
+                    note={hideSwapsAndPR && statusFilter !== "all" ? "Exchanges and PR orders have their own buttons." : undefined}
+                  />
+                )}
               </span>
             ))}
             {/* The order target for the picked dates (today's on All Time), after "unpaid"; not with future orders or Upaya's send dates. */}
@@ -818,8 +913,21 @@ export default function CustomersPage() {
       /* Filters: a status switch with counts, then date, source and payment */
       <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
         <div role="group" aria-label="Delivery status" className="flex max-w-full items-center gap-0.5 self-start overflow-x-auto rounded-xl border border-border/70 bg-muted/70 p-1">
-          {[{ value: "all", label: "All" }, ...DELIVERY_STATUSES].map(st => {
-            const count = st.value === "all" ? beforeStatus.length : statusCounts.get(st.value) ?? 0;
+          {[
+            { value: "all", label: "All" },
+            ...DELIVERY_STATUSES.filter(st => st.value !== "CANCELLED").flatMap(st =>
+              // Beside Returned: finished exchanges, while Delivered and Returned leave them out.
+              // (With another source picked, or a search, every button lists every kind.)
+              st.value === "RETURNED" && hideSwapsAndPR
+                ? [st, { value: EXCHANGE_RETURNED, label: "Exchange Returned" }]
+                : [st]
+            ),
+            // Then finished PR gifts, likewise.
+            ...(hideSwapsAndPR ? [{ value: PR_ORDERS, label: "PR" }] : []),
+            // Cancelled comes last.
+            ...DELIVERY_STATUSES.filter(st => st.value === "CANCELLED"),
+          ].map(st => {
+            const count = statusCounts.get(st.value) ?? 0;
             const active = statusFilter === st.value;
             return (
               <button

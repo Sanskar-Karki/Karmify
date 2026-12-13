@@ -39,7 +39,8 @@
   /* #A5121C → ring */
   --ring: 356 80% 36%;
 
-  --radius: 0.875rem;
+  /* Corners: kept tight across the app (was 0.875rem). */
+  --radius: 0.5rem;
 
   /* Sidebar: dark near-black */
   --sidebar-background: 0 0% 6%;
@@ -145,6 +146,9 @@
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);
+  /* Cards, dialogs and panels: a little rounder than buttons, but not much. */
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.75rem;
 }
 
 /* Animations */
@@ -242,7 +246,7 @@
   align-items: center;
   gap: 12px;
   padding: 12px 38px 12px 12px;
-  border-radius: 16px;
+  border-radius: 10px;
   border: 1px solid hsl(var(--border));
   background: hsl(var(--popover) / 0.94);
   color: hsl(var(--popover-foreground));
@@ -265,7 +269,7 @@
   margin: 0;
   flex: none;
   position: relative;
-  border-radius: 10px;
+  border-radius: 7px;
   justify-content: center;
   color: hsl(var(--toast-tint));
   background: hsl(var(--toast-tint) / 0.13);

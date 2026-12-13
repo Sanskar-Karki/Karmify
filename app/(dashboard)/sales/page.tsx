@@ -1,12 +1,11 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ShoppingCart, Search, Plus, Minus, X, CheckCircle, User, Phone, MapPin,
   Receipt, Package, QrCode, Truck, Printer, Tag, Store, Banknote, Gift, Zap, UserCheck, Users, CalendarClock,
-  CalendarDays, Hourglass, ArrowLeftRight, Pencil, Bike,
+  CalendarDays, Hourglass, ArrowLeftRight, Pencil, Bike, Percent, Eye, EyeOff,
 } from "lucide-react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { bookSaleWithUpaya, createFutureOrder, createSale, estimateCourierRate, getCourierStatus, getFutureOrder, updateNote } from "@/app/actions";
@@ -26,7 +25,7 @@ import { resources } from "@/lib/resources";
 import { fetchResource } from "@/lib/resourceCache";
 import { mutate } from "@/lib/mutate";
 import { PAY_VIA_LABEL, ONLINE_VIAS, paymentPartsLabel, type OnlineVia, type PaymentPart } from "@/lib/payments";
-import { countsAsOrder, countsAsSale, saleRevenue, deliveryAddress, findCustomerMatches, itemOptions, itemOptionsText, PAYMENT_STYLES, type CustomerMatch } from "@/lib/orders";
+import { isRealOrder, countsAsSale, saleRevenue, deliveryAddress, findCustomerMatches, itemOptions, itemOptionsText, PAYMENT_STYLES, type CustomerMatch } from "@/lib/orders";
 import { altPhoneProblem, nameProblem, normalizePhone, parseCustomerCode, phoneProblem } from "@/lib/customerIdentity";
 import { useStoreProfile } from "@/lib/storeProfile";
 import { shopOfProducts, useShop } from "@/lib/shop";
@@ -77,6 +76,25 @@ const BLANK_CUSTOMER = { name: "", address: "", phone: "", altPhone: "" };
  * goes out but nothing is charged or counted as a sale.
  */
 type SaleMode = "walkin" | "delivery" | "pr";
+/** Where this device remembers that "Sales today" is hidden. */
+const SALES_HIDDEN_KEY = "karmify:pos-sales-hidden";
+const readSalesHidden = () => {
+  try {
+    return localStorage.getItem(SALES_HIDDEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+/** Follows the eye on this page and in other tabs. */
+function subscribeSalesHidden(onChange: () => void) {
+  window.addEventListener(SALES_HIDDEN_KEY, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(SALES_HIDDEN_KEY, onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+
 /**
  * Walk-in: handed over at the studio, paid now and sent with Yango, or taken by
  * our own staff ("Self"), who collect the money at the door.
@@ -172,6 +190,10 @@ export default function SalesPage() {
   // A final total staff typed in, kept with the full total it was typed against so
   // it lapses by itself when the cart or the delivery charge changes.
   const [totalOverride, setTotalOverride] = useState<{ value: string; base: number } | null>(null);
+  // A discount on the whole cart, typed as a percentage or an amount in rupees.
+  const [cartDiscount, setCartDiscount] = useState<{ by: "pct" | "amt"; value: string }>({ by: "pct", value: "" });
+  // The discount row stays hidden behind a small unlabelled % button, so customers don't see it offered.
+  const [discountOpen, setDiscountOpen] = useState(false);
   // Walk-in: all cash, all online, or a split of cash + online. Online is mobile banking or eSewa.
   const [walkInPay, setWalkInPay] = useState<"cash" | "online" | "split">("cash");
   const [onlineVia, setOnlineVia] = useState<OnlineVia>("mobile_banking");
@@ -603,11 +625,18 @@ export default function SalesPage() {
   const total = subtotal - discountAmount - exchangeCredit;
   const delivery = walkIn || pr ? 0 : deliveryAmount;
   const fullTotal = total + delivery;
+  // The cart discount comes off the goods (never the delivery charge), in whole rupees for a percentage.
+  const cartDiscountTyped = Math.max(0, parseFloat(cartDiscount.value) || 0);
+  const cartCut = pr || total <= 0
+    ? 0
+    : Math.min(total, cartDiscount.by === "pct" ? Math.round((total * Math.min(100, cartDiscountTyped)) / 100) : cartDiscountTyped);
+  const discountedTotal = fullTotal - cartCut;
   // Staff can type a lower final total; the gap is recorded as discount. It can't go
-  // above the full price (that would be a negative discount) or below the delivery charge.
-  const totalEdit = !pr && totalOverride && totalOverride.base === fullTotal ? totalOverride : null;
+  // above the price after the cart discount (that would be a negative discount) or below the delivery charge.
+  const totalEdit = !pr && totalOverride && totalOverride.base === discountedTotal ? totalOverride : null;
   const typedTotal = totalEdit ? parseFloat(totalEdit.value) : NaN;
-  const grandTotal = Number.isFinite(typedTotal) ? Math.min(fullTotal, Math.max(delivery, typedTotal)) : fullTotal;
+  const grandTotal = Number.isFinite(typedTotal) ? Math.min(discountedTotal, Math.max(delivery, typedTotal)) : discountedTotal;
+  // Everything taken off the total: the cart discount and a lower total typed in.
   const totalCut = fullTotal - grandTotal;
   // QR orders are paid up front, so the rider collects nothing.
   // Walk-in picks Cash or QR; a paid-in-full delivery is recorded like a QR prepayment (nothing to collect).
@@ -652,6 +681,15 @@ export default function SalesPage() {
   const today = nepalTodayKey();
   const todaySales = sales.filter(s => nepalDayKey(s.createdAt) === today);
   const todayTotal = todaySales.filter(countsAsSale).reduce((sum, s) => sum + saleRevenue(s), 0);
+  // Anyone can hide or show "Orders today" and "Sales today" with the eye, so customers at the counter
+  // don't see it. The choice is remembered on this device.
+  const salesHidden = useSyncExternalStore(subscribeSalesHidden, readSalesHidden, () => false);
+  function toggleSalesHidden() {
+    try {
+      localStorage.setItem(SALES_HIDDEN_KEY, salesHidden ? "0" : "1");
+    } catch { /* storage blocked: nothing to remember it in */ }
+    window.dispatchEvent(new Event(SALES_HIDDEN_KEY));
+  }
 
   /** Clears the order just completed or saved, ready for the next one. */
   function resetOrder() {
@@ -666,6 +704,8 @@ export default function SalesPage() {
     setDeliveryAmount(0);
     setCodOverride(null);
     setTotalOverride(null);
+    setCartDiscount({ by: "pct", value: "" });
+    setDiscountOpen(false);
     setWalkInPay("cash");
     setOnlineVia("mobile_banking");
     setSplitCash("");
@@ -932,11 +972,22 @@ export default function SalesPage() {
           <div className="flex gap-2">
             <div className="rounded-xl border border-border/80 bg-card px-4 py-2">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Orders today</p>
-              <p className="text-lg font-extrabold leading-tight">{todaySales.filter(countsAsOrder).length}</p>
+              <p className="text-lg font-extrabold leading-tight tabular-nums">{salesHidden ? "••" : todaySales.filter(isRealOrder).length}</p>
             </div>
             <div className="rounded-xl border border-border/80 bg-card px-4 py-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Sales today</p>
-              <p className="text-lg font-extrabold leading-tight">{formatNPR(todayTotal)}</p>
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Sales today
+                <button
+                  type="button"
+                  onClick={toggleSalesHidden}
+                  aria-label={salesHidden ? "Show today's orders and sales" : "Hide today's orders and sales"}
+                  aria-pressed={salesHidden}
+                  className="-my-1 flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {salesHidden ? <EyeOff size={13} /> : <Eye size={13} />}
+                </button>
+              </p>
+              <p className="text-lg font-extrabold leading-tight tabular-nums">{salesHidden ? "Rs ••••••" : formatNPR(todayTotal)}</p>
             </div>
           </div>
         )}
@@ -1072,20 +1123,8 @@ export default function SalesPage() {
                       </button>
                     ))}
                   </div>
-                  {instant === "yango" && (
-                    <p className="text-[11px] text-muted-foreground">Paid in full now. Book the Yango ride yourself; no delivery charge or COD is added.</p>
-                  )}
-                  {selfDrop && (
-                    <p className="text-[11px] text-muted-foreground">We deliver it ourselves. The customer pays {formatNPR(grandTotal)} at the door (cash on delivery); it&apos;s marked paid when you mark the order delivered.</p>
-                  )}
+                
                 </div>
-              )}
-
-              {pr && (
-                <p className="flex items-start gap-2 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-[12px] text-primary dark:border-primary/30 dark:bg-primary/10 dark:text-red-300">
-                  <Gift size={14} className="mt-0.5 shrink-0" />
-                  <span>Given free for promotion. Stock goes out, nothing is charged, and it isn&apos;t counted as a sale. Leave the address empty if it&apos;s handed over.</span>
-                </p>
               )}
 
               {/* Future order: taken now, sent later. Waiting for stock, or on the customer's date. Not for exchanges. */}
@@ -1126,13 +1165,6 @@ export default function SalesPage() {
                   <span className="min-w-0 text-[12px]">
                     <span className={cn("flex items-center gap-1.5 font-semibold", future ? "text-amber-900 dark:text-amber-100" : "text-foreground")}>
                       <CalendarClock size={13} /> Future order · send later
-                    </span>
-                    <span className={cn("block text-[11px]", future ? "text-amber-800 dark:text-amber-200" : "text-muted-foreground")}>
-                      {!future
-                        ? "For items you'll restock, or a parcel the customer wants on a later date."
-                        : scheduled
-                          ? "In stock, sent on the customer's date. The stock is set aside now so nobody else gets it. Not a sale until you move it to the orders."
-                          : "Any size or colour, even sold out. What's in stock is set aside now; the rest waits for restock. Not a sale until you move it to the orders."}
                     </span>
                   </span>
                 </label>
@@ -1740,13 +1772,98 @@ export default function SalesPage() {
                   </div>
                 )}
                 {delivery > 0 && <div className="flex justify-between text-muted-foreground"><span>Delivery</span><span>{formatNPR(delivery)}</span></div>}
+                {/* Discount on the whole cart, by percentage or amount: tucked behind a small % button with no label. */}
+                {!discountOpen && !cartDiscount.value ? (
+                  <div className="-mb-1 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setDiscountOpen(true)}
+                      disabled={cart.length === 0}
+                      aria-label="Add a discount"
+                      className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground/70 hover:bg-muted hover:text-foreground disabled:opacity-40"
+                    >
+                      <Percent size={12} />
+                    </button>
+                  </div>
+                ) : (<>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="pos-cart-discount" className="font-semibold text-muted-foreground">Discount</label>
+                  <span className="flex items-center gap-1.5">
+                    {cartCut > 0 && <span className="font-semibold text-emerald-600 tabular-nums">−{formatNPR(cartCut)}</span>}
+                    <span className="flex rounded-lg bg-muted p-0.5" role="radiogroup" aria-label="Discount by">
+                      {([
+                        { by: "pct", label: "%" },
+                        { by: "amt", label: "Rs" },
+                      ] as const).map(option => (
+                        <button
+                          key={option.by}
+                          type="button"
+                          role="radio"
+                          aria-checked={cartDiscount.by === option.by}
+                          onClick={() => {
+                            if (cartDiscount.by === option.by) return;
+                            setCartDiscount({ by: option.by, value: "" });
+                            setCodOverride(null);
+                          }}
+                          className={cn("h-7 min-w-8 rounded-md px-2 text-[11px] font-bold transition-all", cartDiscount.by === option.by ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </span>
+                    <input
+                      id="pos-cart-discount"
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      max={cartDiscount.by === "pct" ? 100 : total}
+                      step={cartDiscount.by === "pct" ? "1" : "0.01"}
+                      value={cartDiscount.value}
+                      onChange={e => {
+                        setCartDiscount({ by: cartDiscount.by, value: e.target.value });
+                        // COD follows the new total rather than an amount typed earlier.
+                        setCodOverride(null);
+                      }}
+                      onFocus={e => e.target.select()}
+                      disabled={cart.length === 0}
+                      placeholder="0"
+                      title={cartDiscount.by === "pct" ? "Percentage off the items (not the delivery charge)" : "Rupees off the items (not the delivery charge)"}
+                      autoFocus
+                      className="h-8 w-20 rounded-lg border border-border bg-background px-2 text-right text-sm font-bold focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-60 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCartDiscount({ by: cartDiscount.by, value: "" });
+                        setDiscountOpen(false);
+                        setCodOverride(null);
+                      }}
+                      title="Remove the discount"
+                      aria-label="Remove the discount"
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <X size={13} />
+                    </button>
+                  </span>
+                </div>
+                {cartDiscount.by === "pct" && cartDiscountTyped > 100 && (
+                  <p className="text-[11px] font-medium text-amber-600">A discount can&apos;t be more than 100%.</p>
+                )}
+                {cartDiscount.by === "amt" && cartDiscountTyped > total && cart.length > 0 && (
+                  <p className="text-[11px] font-medium text-amber-600">The discount can&apos;t be more than the items ({formatNPR(total)}).</p>
+                )}
+                </>)}
                 <div className="flex items-center justify-between gap-2 font-extrabold text-base text-foreground pt-1 border-t border-border/60">
                   <label htmlFor="pos-final-total">Total</label>
                   <span className="flex items-center gap-2">
                     {totalCut > 0 && (
                       <button
                         type="button"
-                        onClick={() => setTotalOverride(null)}
+                        onClick={() => {
+                          setTotalOverride(null);
+                          setCartDiscount({ by: cartDiscount.by, value: "" });
+                          setCodOverride(null);
+                        }}
                         title={`Back to the full total, ${formatNPR(fullTotal)}`}
                         className="text-[11px] font-semibold text-muted-foreground underline underline-offset-2 hover:text-foreground"
                       >
@@ -1760,11 +1877,11 @@ export default function SalesPage() {
                         type="number"
                         inputMode="decimal"
                         min={delivery}
-                        max={fullTotal}
+                        max={discountedTotal}
                         step="0.01"
                         value={totalEdit ? totalEdit.value : String(Math.round(grandTotal * 100) / 100)}
                         onChange={e => {
-                          setTotalOverride({ value: e.target.value, base: fullTotal });
+                          setTotalOverride({ value: e.target.value, base: discountedTotal });
                           // COD follows the new total rather than an amount typed earlier.
                           setCodOverride(null);
                         }}
@@ -1777,8 +1894,8 @@ export default function SalesPage() {
                     </span>
                   </span>
                 </div>
-                {Number.isFinite(typedTotal) && typedTotal > fullTotal && (
-                  <p className="text-[11px] font-medium text-amber-600">The total can&apos;t be more than {formatNPR(fullTotal)}. Raise item prices or the delivery charge instead.</p>
+                {Number.isFinite(typedTotal) && typedTotal > discountedTotal && (
+                  <p className="text-[11px] font-medium text-amber-600">The total can&apos;t be more than {formatNPR(discountedTotal)}.{cartCut > 0 ? " Lower the discount instead." : " Raise item prices or the delivery charge instead."}</p>
                 )}
                 {Number.isFinite(typedTotal) && typedTotal < delivery && (
                   <p className="text-[11px] font-medium text-amber-600">The total can&apos;t be less than the delivery charge ({formatNPR(delivery)}).</p>
@@ -1797,18 +1914,6 @@ export default function SalesPage() {
                 {instantLabel && <div className="flex justify-between text-muted-foreground"><span>Sent with</span><span>{instantLabel}</span></div>}
                 </>)}
               </div>
-
-              {future && (
-                <p className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-100">
-                  <CalendarClock size={13} className="mt-0.5 shrink-0" />
-                  <span>
-                    {scheduled
-                      ? <>Saved as a future order{sendOn ? <> to send on <strong>{sendOnLabel(sendOn)}</strong></> : null}: its stock is set aside now. It will move into Customers &amp; Orders automatically at 00:00 Nepal time on that date; you can move it early from{" "}</>
-                      : <>Saved as a future order: what&apos;s in stock is set aside now, the rest waits for restock, and it isn&apos;t counted in sales yet. Send it from{" "}</>}
-                    <Link href="/customers?future=1" className="font-semibold underline underline-offset-2">Customers &amp; Orders → Future orders</Link>.
-                  </span>
-                </p>
-              )}
 
               <Button
                 onClick={handleCheckout}

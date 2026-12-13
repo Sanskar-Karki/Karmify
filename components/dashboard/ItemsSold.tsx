@@ -120,7 +120,7 @@ export function ItemsSold({ sales, loading, className }: { sales: SoldSale[]; lo
         <ol className="divide-y divide-border/50">
           {rows.map((row, i) => (
             <li key={row.productId} className={cn(ROW, "py-2.5")}>
-              <span className="flex h-7 w-7 items-center justify-center rounded-[8px] border border-border/50 bg-muted text-xs font-black text-muted-foreground sm:h-8 sm:w-8">
+              <span className="flex h-7 w-7 items-center justify-center rounded-md border border-border/50 bg-muted text-xs font-black text-muted-foreground sm:h-8 sm:w-8">
                 {i + 1}
               </span>
               <span className="min-w-0">
