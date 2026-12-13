@@ -71,17 +71,33 @@ export const isExchangeOrder = (sale: { exchange?: unknown }) =>
 export const countsAsOrder = (sale: { deliveryStatus?: string | null; kind?: string | null; exchange?: unknown }) =>
   countsAsSale(sale) && !isExchangeOrder(sale);
 
+/**
+ * A real order, as the Orders page counts them and its targets do: a sale that
+ * isn't cancelled, PR, an exchange, or returned (or on its way back).
+ */
+export const isRealOrder = (sale: { deliveryStatus?: string | null; kind?: string | null; exchange?: unknown }) =>
+  countsAsOrder(sale) && sale.deliveryStatus !== "RETURNED" && sale.deliveryStatus !== "RETURN_PROCESS";
+
 /** A PR order: given free to someone for promotion. */
 export const isPR = (sale: { kind?: string | null }) => sale.kind === "pr";
 
-/** Walk-in orders paid at the till and sent with a ride app the shop books (only Yango for now). */
+/**
+ * How a walk-in order leaves when it isn't handed over at the studio: with a
+ * ride app the shop books (Yango, paid in full at the till), or taken by the
+ * shop's own staff ("Self", cash collected at the door).
+ */
 export const INSTANT_COURIERS = [
   { value: "yango", label: "Yango" },
+  { value: "self", label: "Self" },
 ] as const;
+/** Taken to the customer by the shop's own staff, who collect the money there. */
+export const SELF_DELIVERY = "self";
+/** Sent with a ride app (Yango), as opposed to our own staff or Upaya. */
+export const isRideApp = (value?: string | null) => Boolean(value) && value !== SELF_DELIVERY;
 export type InstantCourier = (typeof INSTANT_COURIERS)[number]["value"];
 export const isInstantCourier = (value: unknown): value is InstantCourier =>
   INSTANT_COURIERS.some(c => c.value === value);
-/** "Yango" for "yango"; null when the order wasn't sent with a ride app. */
+/** "Yango" for "yango", "Self" for our own staff; null when it went neither way. */
 export const instantCourierLabel = (value?: string | null) => INSTANT_COURIERS.find(c => c.value === value)?.label ?? null;
 
 export const DELIVERY_STYLES: Record<string, string> = {

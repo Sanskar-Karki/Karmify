@@ -12,7 +12,7 @@ import { courierStillOpen, isCourierService } from "@/lib/courier";
 import { deletedOrderDetails, WEBSITE_ORDER_DELETED } from "@/lib/websiteOrders";
 import { formatNPR } from "@/lib/utils";
 import { courierEnabledFor } from "@/lib/courierSync";
-import { instantCourierLabel, isInstantCourier } from "@/lib/orders";
+import { instantCourierLabel, isInstantCourier, SELF_DELIVERY } from "@/lib/orders";
 import { futureKindOf, isYmd, nepalToday, sameLines, setAsideByLine, type FutureOrderData } from "@/lib/futureOrders";
 import { openExchangeUnits, ORDER_LEDGER_TYPES, returnOrderLines, takeStock, type StockLine } from "@/lib/stockOut";
 import { creditFor, exchangeableUnits, exchangeLineName, exchangeOf, unitCredits, type SaleExchange } from "@/lib/exchange";
@@ -714,7 +714,10 @@ export type SaleInput = {
   courierServiceId?: number | null;
   /** PR: given free to someone (an influencer, say). Stock goes out, no money comes in. */
   pr?: boolean;
-  /** Walk-in sent with Yango: paid in full at the till, so no delivery charge or COD. */
+  /**
+   * Walk-in sent with Yango: paid in full at the till, so no delivery charge or COD.
+   * "self": our own staff take it and collect the money at the door (COD).
+   */
   deliveryVia?: string | null;
   /** Walk-ins: how it was paid (cash, mobile banking, eSewa), possibly split (lib/payments.ts). */
   payments?: PaymentPart[] | null;
@@ -798,13 +801,15 @@ async function createSaleForTenant(data: SaleCreationInput, tenant: Tenant, sche
     }
     if (data.items.length === 0) throw new UserError("Add at least one product to the cart.");
     const hasAddress = Boolean(data.customerAddress?.trim());
-    // Yango is a walk-in option: the customer pays now and the shop books the ride.
+    // Yango and Self are walk-in options. With Yango the customer pays now and the
+    // shop books the ride; with Self our own staff take it and collect the money there.
     const deliveryVia = data.walkIn && data.pr !== true && isInstantCourier(data.deliveryVia) ? data.deliveryVia : null;
-    if (data.deliveryVia && !deliveryVia) throw new UserError("Yango is only for walk-in sales paid now.");
+    if (data.deliveryVia && !deliveryVia) throw new UserError("Yango and Self are only for walk-in sales.");
+    const selfDelivery = deliveryVia === SELF_DELIVERY;
     // Walk-ins (studio or Yango) always pay at the till, in cash or by QR. COD is
     // only for deliveries, where the Upaya rider collects at the door.
     // Walk-in payment detail: cash, mobile banking or eSewa, or a split of cash + online.
-    const payments = data.walkIn && data.pr !== true ? cleanPayments(data.payments) : null;
+    const payments = data.walkIn && data.pr !== true && !selfDelivery ? cleanPayments(data.payments) : null;
     if (payments) {
       const paid = payments.reduce((s, p) => s + p.amount, 0);
       if (Math.abs(paid - data.totalAmount) > 0.5) {
@@ -813,7 +818,9 @@ async function createSaleForTenant(data: SaleCreationInput, tenant: Tenant, sche
     }
     const paymentMethod: PaymentMethod = data.pr === true
       ? PaymentMethod.QR
-      : data.walkIn
+      : selfDelivery
+        ? PaymentMethod.COD
+        : data.walkIn
         ? (payments ? PaymentMethod[methodOfPayments(payments)] : data.paymentMethod === PaymentMethod.QR ? PaymentMethod.QR : PaymentMethod.CASH)
         : data.paymentMethod;
     if (!data.walkIn && data.pr !== true && paymentMethod === PaymentMethod.CASH) {
@@ -837,6 +844,7 @@ async function createSaleForTenant(data: SaleCreationInput, tenant: Tenant, sche
     const walkIn = data.walkIn === true && !pr;
     const paymentStatus: PaymentStatus = pr
       ? "PAID" // Nothing to collect.
+      : selfDelivery ? "UNPAID" // Collected at the door.
       : walkIn || paymentMethod !== PaymentMethod.COD ? "PAID" : data.partial && data.codAmount > 0 ? "PARTIAL" : "UNPAID";
     // A PR order is worth nothing to the shop: its goods value is all recorded as discount.
     const goodsValue = data.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
@@ -845,11 +853,13 @@ async function createSaleForTenant(data: SaleCreationInput, tenant: Tenant, sche
       : {
           discount: data.discount,
           deliveryAmount: walkIn ? 0 : data.deliveryAmount,
-          codAmount: walkIn ? 0 : data.codAmount,
+          // Self: our staff collect the whole total at the door.
+          codAmount: selfDelivery ? data.totalAmount : walkIn ? 0 : data.codAmount,
           totalAmount: data.totalAmount,
         };
-    // Handed over now (walk-in, or a PR gift with no address); otherwise it still has to be delivered.
-    const handedOver = walkIn || (pr && !hasAddress);
+    // Handed over now (walk-in, or a PR gift with no address); otherwise it still has to be
+    // delivered. Self orders are on their way with our staff until marked delivered.
+    const handedOver = (walkIn && !selfDelivery) || (pr && !hasAddress);
 
     // Retried because two tills can claim the same invoice number at once.
     const sale = await retryOnUniqueConflict(() => db.$transaction(async (tx) => {
@@ -910,8 +920,8 @@ async function createSaleForTenant(data: SaleCreationInput, tenant: Tenant, sche
           ofInvoice: original.invoiceNumber,
           items: lines,
           credit: creditFor(lines),
-          // Handed over at the till: the old items are back now.
-          receivedAt: walkIn ? new Date().toISOString() : null,
+          // Handed over at the till: the old items are back now. (Self: our staff bring them back.)
+          receivedAt: walkIn && !selfDelivery ? new Date().toISOString() : null,
         };
       }
 

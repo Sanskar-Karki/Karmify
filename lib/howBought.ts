@@ -33,6 +33,7 @@ const withUpaya = (sale: OrderLike) => Boolean(sale.courierTrackingCode) && sale
 /** Where the order came from and how it reached the customer. */
 export function buyChannel(sale: OrderLike): BuyChannel {
   if (sale.source === "website") return "website";
+  if (sale.deliveryVia === "self") return "delivery";
   if (sale.deliveryVia) return "yango";
   if (withUpaya(sale)) return "upaya";
   if (!sale.customerAddress?.trim() && !((sale.deliveryAmount ?? 0) > 0)) return "walkin";
@@ -47,6 +48,7 @@ export function buyChannelLabel(sale: OrderLike) {
     return via ? `Website order · sent with ${via}` : BUY_CHANNEL_LABEL.website;
   }
   if (channel === "yango") return `Delivery with ${instantCourierLabel(sale.deliveryVia) ?? "a ride app"}`;
+  if (sale.deliveryVia === "self") return "Self delivery";
   return BUY_CHANNEL_LABEL[channel];
 }
 

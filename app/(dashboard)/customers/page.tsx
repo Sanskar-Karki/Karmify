@@ -38,7 +38,7 @@ import { useResources } from "@/lib/useResources";
 import { useCourierAutoRefresh } from "@/lib/useCourierAutoRefresh";
 import { resources } from "@/lib/resources";
 import { mutate } from "@/lib/mutate";
-import { countsAsSale, customerKey, isExchangeOrder, deliveryAddress, DELIVERY_STATUSES, DELIVERY_STYLES, orderRowEdge, sentWithUpaya, SENT_STATUS_BORDER,instantCourierLabel, isPR, itemName, codToCollect, codAmountOf, referralLabel, isFromAd,
+import { isRideApp, isRealOrder, countsAsSale, customerKey, isExchangeOrder, deliveryAddress, DELIVERY_STATUSES, DELIVERY_STYLES, orderRowEdge, sentWithUpaya, SENT_STATUS_BORDER,instantCourierLabel, isPR, itemName, codToCollect, codAmountOf, referralLabel, isFromAd,
   saleRevenue,
 } from "@/lib/orders";
 import { useUrlState } from "@/lib/useUrlState";
@@ -49,6 +49,7 @@ import { COURIER_FINAL_STATUSES, courierMobile, courierStatusLabel, courierStatu
 import { useStoreProfile } from "@/lib/storeProfile";
 import { channelOf, upayaSentAt, upayaTotals } from "@/lib/analytics";
 import { DateRangeCalendar, shortDay } from "@/components/shared/DateRangeCalendar";
+import { OrderTarget, parseTargetKey, targetKeyOf, type TargetCount } from "@/components/orders/OrderTarget";
 import type { Sale } from "@/lib/types";
 import { formatNepalDate, formatNepalTime, nepalDayStart, nepalParts, nepalStartOfDay, nepalStartOfMonth } from "@/lib/nepalTime";
 
@@ -154,7 +155,7 @@ function matchesSource(sale: Sale, source: string) {
   if (source === "waiting") {
     return sale.deliveryStatus === "IN_PROCESS" && upayaSentAt(sale) === null && channelOf(sale) !== "store";
   }
-  if (source === "instant") return Boolean(sale.deliveryVia);
+  if (source === "instant") return isRideApp(sale.deliveryVia);
   if (source === "pr") return sale.kind === "pr";
   if (source === "ad") return isFromAd(sale.referral);
   // Exchange orders, and the ones whose old items haven't been ticked received yet.
@@ -172,6 +173,8 @@ const ORDER_TYPES: { value: OrderType; label: string }[] = [
 /** What kind of order it is now, read the same way the POS saves it. */
 function orderTypeOf(sale: Sale): OrderType {
   if (sale.deliveryVia === "yango") return "yango";
+  // Our own staff delivering: a delivery, with the money collected at the door.
+  if (sale.deliveryVia === "self") return "delivery";
   if (sale.source !== "website" && !sale.customerAddress?.trim() && !((sale.deliveryAmount ?? 0) > 0)) return "walkin";
   return "delivery";
 }
@@ -381,13 +384,31 @@ export default function CustomersPage() {
   const ownerUnlocked = useOwnerUnlocked();
   const upayaSummary = useMemo(() => (byUpayaSend ? upayaTotals(filtered) : null), [byUpayaSend, filtered]);
   const summary = useMemo(() => ({
-    // Exchanges are in the revenue but aren't counted as more orders.
-    orders: filtered.filter(s => !isExchangeOrder(s)).length,
+    // Real orders only: not cancelled, returned, PR or exchanges (exchanges are in the revenue,
+    // but aren't more orders). The same count the order targets use.
+    orders: filtered.filter(isRealOrder).length,
     exchanges: filtered.filter(isExchangeOrder).length,
     revenue: filtered.filter(countsAsSale).reduce((total, s) => total + saleRevenue(s), 0),
     pending: filtered.filter(s => s.deliveryStatus === "IN_PROCESS" || s.deliveryStatus === "RETURN_PROCESS").length,
     unpaid: filtered.filter(s => countsAsSale(s) && s.paymentStatus !== "PAID").length,
   }), [filtered]);
+
+  // Order targets: orders placed in a target's dates, whatever the other filters. Every
+  // kind counts (walk-in, website, Yango, delivery); cancelled, returned (or on the
+  // way back), PR and exchange orders don't. The ones left out are counted too, so the
+  // target can say why it's lower than the orders count above it.
+  const countForTarget = useCallback((key: string): TargetCount => {
+    const { filter, start, end } = parseTargetKey(key);
+    const c: TargetCount = { count: 0, cancelled: 0, returned: 0, pr: 0 };
+    for (const s of sales) {
+      if (isExchangeOrder(s) || !isWithinDateFilter(s.createdAt, filter, start, end)) continue;
+      if (s.deliveryStatus === "CANCELLED") c.cancelled += 1;
+      else if (isPR(s)) c.pr += 1;
+      else if (s.deliveryStatus === "RETURNED" || s.deliveryStatus === "RETURN_PROCESS") c.returned += 1;
+      else c.count += 1;
+    }
+    return c;
+  }, [sales]);
 
   // Scanning a label into the search box opens that customer.
   function onSearchKeyDown(e: React.KeyboardEvent) {
@@ -703,6 +724,10 @@ export default function CustomersPage() {
                 {stat.label}
               </span>
             ))}
+            {/* The order target for the picked dates (today's on All Time), after "unpaid"; not with future orders or Upaya's send dates. */}
+            {!showFuture && !upayaSummary && (
+              <OrderTarget currentKey={targetKeyOf(dateFilter, customStart, customEnd)} countFor={countForTarget} loading={loading} />
+            )}
           </div>
         </div>
         {/* The buttons keep one row on laptops; the summary beside the title wraps instead. */}

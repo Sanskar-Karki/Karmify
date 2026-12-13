@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ShoppingCart, Search, Plus, Minus, X, CheckCircle, User, Phone, MapPin,
   Receipt, Package, QrCode, Truck, Printer, Tag, Store, Banknote, Gift, Zap, UserCheck, Users, CalendarClock,
-  CalendarDays, Hourglass, ArrowLeftRight, Pencil,
+  CalendarDays, Hourglass, ArrowLeftRight, Pencil, Bike,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -77,8 +77,11 @@ const BLANK_CUSTOMER = { name: "", address: "", phone: "", altPhone: "" };
  * goes out but nothing is charged or counted as a sale.
  */
 type SaleMode = "walkin" | "delivery" | "pr";
-/** Walk-in: handed over at the studio, or paid now and sent with Yango. */
-type WalkInVia = "studio" | "yango";
+/**
+ * Walk-in: handed over at the studio, paid now and sent with Yango, or taken by
+ * our own staff ("Self"), who collect the money at the door.
+ */
+type WalkInVia = "studio" | "yango" | "self";
 
 // The sale in progress survives a reload or a closed tab on this device.
 const DRAFT_KEY = "karmify-pos-draft";
@@ -253,7 +256,7 @@ export default function SalesPage() {
         if (Array.isArray(d.cart)) setCart(d.cart.map(c => ({ ...c, listPrice: c.listPrice ?? c.unitPrice })));
         if (d.customer) setCustomer({ ...BLANK_CUSTOMER, ...d.customer });
         if (d.mode === "walkin" || d.mode === "delivery" || d.mode === "pr") setMode(d.mode);
-        if (d.walkInVia === "studio" || d.walkInVia === "yango") setWalkInVia(d.walkInVia);
+        if (d.walkInVia === "studio" || d.walkInVia === "yango" || d.walkInVia === "self") setWalkInVia(d.walkInVia);
         if (typeof d.deliveryAmount === "number") setDeliveryAmount(d.deliveryAmount);
         if (d.hub && Number.isInteger(d.hub.areaId)) setHub(d.hub);
         if (BATCH_COURIER_SERVICES.some(sv => sv.id === d.courierService)) setCourierService(d.courierService as number);
@@ -585,8 +588,12 @@ export default function SalesPage() {
   // PR orders may be handed over (no address) or sent like a delivery.
   const sending = mode === "delivery" || (pr && customer.address.trim() !== "");
   // A walk-in sent with Yango: paid in full now, so nothing to charge for delivery or collect.
-  const instant = walkIn && walkInVia === "yango" ? "yango" : null;
-  const instantLabel = instant ? "Yango" : null;
+  // Self: our own staff take it and collect the whole total at the door (cash on delivery).
+  const instant = walkIn && walkInVia !== "studio" ? walkInVia : null;
+  const instantLabel = instant === "yango" ? "Yango" : instant === "self" ? "Self" : null;
+  const selfDrop = instant === "self";
+  // Paid at the till now: walk-ins, except Self (paid at the door).
+  const tillPaid = walkIn && !selfDrop;
   const subtotal = cart.reduce((a, c) => a + c.listPrice * c.quantity, 0);
   const discountAmount = cart.reduce((a, c) => a + Math.max(0, c.listPrice - c.unitPrice) * c.quantity, 0);
   // An exchange: the old items' worth comes off the new ones (recorded as discount). When
@@ -609,7 +616,7 @@ export default function SalesPage() {
   const splitOnlineTyped = parseFloat(splitOnline);
   const splitOnlineAmt = Number.isFinite(splitOnlineTyped) && splitOnlineTyped >= 0 ? splitOnlineTyped : Math.max(0, grandTotal - splitCashAmt);
   const paymentMethod: "CASH" | "QR" = walkInPay === "cash" ? "CASH" : walkInPay === "online" ? "QR" : splitCashAmt >= splitOnlineAmt ? "CASH" : "QR";
-  const method: "COD" | "QR" | "CASH" = walkIn ? paymentMethod : deliveryPay === "paid" ? "QR" : "COD";
+  const method: "COD" | "QR" | "CASH" = selfDrop ? "COD" : walkIn ? paymentMethod : deliveryPay === "paid" ? "QR" : "COD";
   /** What the till took, by way of paying, adding up to the recorded total `due` (change comes off the cash). */
   const walkInPayments = (due: number): PaymentPart[] => {
     const online = walkInPay === "split" ? Math.min(splitOnlineAmt, due) : walkInPay === "online" ? due : 0;
@@ -619,7 +626,9 @@ export default function SalesPage() {
     return parts;
   };
   const advancePaid = !pr && deliveryPay === "partial" ? Math.max(0, parseFloat(advance) || 0) : 0;
-  const codAmount = walkIn || pr || method === "QR"
+  const codAmount = selfDrop
+    ? grandTotal.toFixed(2)
+    : walkIn || pr || method === "QR"
     ? "0"
     : deliveryPay === "partial"
       ? Math.max(0, grandTotal - advancePaid).toFixed(2)
@@ -627,7 +636,7 @@ export default function SalesPage() {
   // Walk-in: what the customer actually handed over (cash or QR). Less than the
   // total means the rest was let go, so it's recorded as a discount.
   const cashGiven = walkInPay === "split" ? (splitCash.trim() || splitOnline.trim() ? splitCashAmt + splitOnlineAmt : NaN) : parseFloat(cashReceived);
-  const received = walkIn && Number.isFinite(cashGiven) && cashGiven >= 0 ? cashGiven : null;
+  const received = tillPaid && Number.isFinite(cashGiven) && cashGiven >= 0 ? cashGiven : null;
   const shortDiscount = received !== null && received < grandTotal ? grandTotal - received : 0;
   const amountDue = pr ? 0 : grandTotal - shortDiscount;
   const change = received !== null && received > grandTotal ? received - grandTotal : null;
@@ -690,7 +699,7 @@ export default function SalesPage() {
     setAltOpen(Boolean(sale.customerAltPhone));
     setLinkedId(sale.customerId ?? null);
     setMode(f.mode);
-    setWalkInVia(sale.deliveryVia === "yango" ? "yango" : "studio");
+    setWalkInVia(sale.deliveryVia === "yango" || sale.deliveryVia === "self" ? sale.deliveryVia : "studio");
     const delivery = f.mode === "delivery" ? sale.deliveryAmount : 0;
     setDeliveryAmount(delivery);
     // Set straight, not looked up again, so the delivery charge stays as saved.
@@ -774,6 +783,10 @@ export default function SalesPage() {
     }
     if (pr) {
       if (!customer.name.trim()) return void toast.error("Enter who the PR order is for.");
+    } else if (selfDrop) {
+      // Our staff need to know where to go and whom to call.
+      if (!customer.phone.trim()) return void toast.error("Phone number is required for Self delivery.");
+      if (!customer.address.trim()) return void toast.error("Delivery address is required for Self delivery.");
     } else if (walkIn) {
       if (received === 0) return void toast.error("Amount received can't be 0.");
     } else {
@@ -802,10 +815,10 @@ export default function SalesPage() {
       items: cart.map(c => ({ productId: c.productId, quantity: c.quantity, unitPrice: c.listPrice, variantId: c.variantId ?? null })),
       discount: discountAmount + exchangeCredit + totalCut + shortDiscount,
       deliveryAmount: delivery,
-      codAmount: walkIn || pr ? 0 : cod,
+      codAmount: selfDrop ? cod : walkIn || pr ? 0 : cod,
       totalAmount: total - totalCut - shortDiscount,
       paymentMethod: method,
-      payments: walkIn && !pr ? walkInPayments(total - totalCut - shortDiscount) : null,
+      payments: tillPaid && !pr ? walkInPayments(total - totalCut - shortDiscount) : null,
       walkIn,
       partial: !walkIn && !pr && deliveryPay === "partial",
       courierArea: sending && hub ? { areaId: hub.areaId, locationId: hub.locationId, title: hub.title } : null,
@@ -879,9 +892,9 @@ export default function SalesPage() {
 
     setLastSale(result.data);
     setReceiptExtras({
-      walkIn,
+      walkIn: tillPaid,
       cashReceived: received,
-      deliveryPay: walkIn || pr ? null : deliveryPay,
+      deliveryPay: selfDrop ? "cod" : walkIn || pr ? null : deliveryPay,
       advance: advancePaid,
     });
     setShowReceipt(true);
@@ -1040,10 +1053,11 @@ export default function SalesPage() {
               {/* Walk-in: picked up at the studio, or sent with Yango (paid up front, so no delivery charge or COD) */}
               {walkIn && (
                 <div className="space-y-1.5">
-                  <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-muted" role="radiogroup" aria-label="How the walk-in order leaves">
+                  <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-muted" role="radiogroup" aria-label="How the walk-in order leaves">
                     {([
                       { value: "studio", label: "Studio", icon: Store, title: "Handed over at the studio" },
                       { value: "yango", label: "Yango", icon: Zap, title: "Paid now and sent with Yango" },
+                      { value: "self", label: "Self", icon: Bike, title: "We deliver it ourselves; the customer pays at the door" },
                     ] as const).map(option => (
                       <button
                         key={option.value}
@@ -1058,8 +1072,11 @@ export default function SalesPage() {
                       </button>
                     ))}
                   </div>
-                  {instant && (
+                  {instant === "yango" && (
                     <p className="text-[11px] text-muted-foreground">Paid in full now. Book the Yango ride yourself; no delivery charge or COD is added.</p>
+                  )}
+                  {selfDrop && (
+                    <p className="text-[11px] text-muted-foreground">We deliver it ourselves. The customer pays {formatNPR(grandTotal)} at the door (cash on delivery); it&apos;s marked paid when you mark the order delivered.</p>
                   )}
                 </div>
               )}
@@ -1168,7 +1185,7 @@ export default function SalesPage() {
               )}
 
               <p className="pt-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                {pr ? "Given to" : "Customer"}{walkIn && <span className="font-medium normal-case tracking-normal"> · optional</span>}
+                {pr ? "Given to" : "Customer"}{walkIn && !selfDrop && <span className="font-medium normal-case tracking-normal"> · optional</span>}
               </p>
               <div className="grid grid-cols-1 gap-2.5">
                 {CUSTOMER_FIELDS.filter(field => !(walkIn && !instant && field.key === "address")).map(field => {
@@ -1368,7 +1385,13 @@ export default function SalesPage() {
               {!pr && (<>
               <p className="pt-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Payment</p>
               <div className={cn("grid gap-2", walkIn ? "grid-cols-1" : "grid-cols-2")}>
-                {walkIn && walkInPay === "split" && (
+                {selfDrop && (
+                  <p className="flex items-center gap-2 rounded-xl border bg-muted/50 px-3 py-2 text-[12px]">
+                    <Bike size={13} className="shrink-0 text-muted-foreground" />
+                    <span>Cash on delivery: collect <span className="font-bold">{formatNPR(grandTotal)}</span> at the door.</span>
+                  </p>
+                )}
+                {tillPaid && walkInPay === "split" && (
                   <div className="grid grid-cols-2 gap-2">
                     <label className="space-y-1">
                       <span className="text-[11px] font-semibold text-muted-foreground">Cash</span>
@@ -1389,7 +1412,7 @@ export default function SalesPage() {
                     </p>
                   </div>
                 )}
-                {walkIn && walkInPay !== "split" && (
+                {tillPaid && walkInPay !== "split" && (
                   <label className="space-y-1">
                     <span className="text-[11px] font-semibold text-muted-foreground">
                       {walkInPay === "online" ? `${PAY_VIA_LABEL[onlineVia]} amount received` : "Cash received"} <span className="font-normal">(less = discount)</span>
@@ -1440,7 +1463,7 @@ export default function SalesPage() {
               </div>
 
               {/* Payment Method */}
-              {walkIn ? (
+              {tillPaid ? (
                 <div className="flex items-center gap-2" role="radiogroup" aria-label="Payment method">
                   {([
                     { value: "cash", label: "Cash", icon: Banknote },
@@ -1460,7 +1483,7 @@ export default function SalesPage() {
                   ))}
                 </div>
               ) : null}
-              {walkIn && walkInPay !== "cash" && (
+              {tillPaid && walkInPay !== "cash" && (
                 <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Paid online by">
                   <span className="text-[11px] font-semibold text-muted-foreground">Online by</span>
                   {ONLINE_VIAS.map(via => (
@@ -1765,7 +1788,7 @@ export default function SalesPage() {
                 )}
                 {shortDiscount > 0 && <div className="flex justify-between font-bold text-foreground"><span>Paid</span><span>{formatNPR(amountDue)}</span></div>}
                 {advancePaid > 0 && <div className="flex justify-between text-muted-foreground"><span>Advance paid</span><span>−{formatNPR(advancePaid)}</span></div>}
-                {!walkIn && <div className="flex justify-between font-bold text-primary dark:text-red-400"><span>COD to Collect</span><span>{formatNPR(parseFloat(codAmount) || 0)}</span></div>}
+                {!tillPaid && <div className="flex justify-between font-bold text-primary dark:text-red-400"><span>COD to Collect</span><span>{formatNPR(parseFloat(codAmount) || 0)}</span></div>}
                 {change !== null && (
                   <div className="flex justify-between font-bold text-emerald-600">
                     <span>Change to give</span><span>{formatNPR(change)}</span>

@@ -22,7 +22,9 @@ const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
 /**
  * A calendar to pick a start and an end day. The first click sets the start,
- * the second the end (either order); days after today can't be picked.
+ * the second the end (either order). For looking back (the default) days after
+ * today can't be picked; with days="future" (planning, like order targets)
+ * days before today can't.
  */
 export function DateRangeCalendar({
   open,
@@ -31,6 +33,7 @@ export function DateRangeCalendar({
   initialStart,
   initialEnd,
   onApply,
+  days = "past",
 }: {
   open: boolean;
   onClose: () => void;
@@ -38,12 +41,13 @@ export function DateRangeCalendar({
   initialStart?: string;
   initialEnd?: string;
   onApply: (start: string, end: string) => void;
+  days?: "past" | "future";
 }) {
   const today = nepalTodayKey();
   const [start, setStart] = useState(initialStart ?? "");
   const [end, setEnd] = useState(initialEnd ?? "");
   const [hover, setHover] = useState("");
-  const shown = fromDateKey(initialEnd ?? today);
+  const shown = fromDateKey((days === "future" ? initialStart : initialEnd) ?? today);
   const [month, setMonth] = useState(new Date(shown.getFullYear(), shown.getMonth(), 1));
 
   const pick = (key: string) => {
@@ -79,11 +83,11 @@ export function DateRangeCalendar({
       className="w-[calc(100vw-1rem)] max-w-[19rem] rounded-2xl border border-border bg-popover p-4 text-popover-foreground shadow-xl"
     >
       <div className="flex items-center justify-between">
-        <button type="button" onClick={() => shift(-1)} aria-label="Previous month" className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground">
+        <button type="button" onClick={() => shift(-1)} disabled={days === "future" && atThisMonth} aria-label="Previous month" className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30 disabled:hover:bg-transparent">
           <ChevronLeft size={16} />
         </button>
         <p className="text-sm font-bold text-foreground">{month.toLocaleDateString("en-GB", { month: "long", year: "numeric" })}</p>
-        <button type="button" onClick={() => shift(1)} disabled={atThisMonth} aria-label="Next month" className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30 disabled:hover:bg-transparent">
+        <button type="button" onClick={() => shift(1)} disabled={days === "past" && atThisMonth} aria-label="Next month" className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30 disabled:hover:bg-transparent">
           <ChevronRight size={16} />
         </button>
       </div>
@@ -98,7 +102,7 @@ export function DateRangeCalendar({
         ))}
         {cells.map((key, i) => {
           if (!key) return <span key={`blank-${i}`} />;
-          const future = key > today;
+          const future = days === "future" ? key < today : key > today;
           const isEdge = key === start || key === rangeEnd;
           const inRange = Boolean(start && rangeEnd && key > start && key < rangeEnd);
           return (

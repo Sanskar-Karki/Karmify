@@ -72,6 +72,7 @@ model Store {
   notes          Note[]
   customers      Customer[]
   customerSeq    Int              @default(0) // Last customer number issued; only ever goes up
+  orderTargets   Json? // Order targets for the Orders page, by date range key ("today", "custom:2026-12-01:2026-12-10")
   activities     ActivityLog[]
   notifications  Notification[]
   pushDevices    PushDevice[]

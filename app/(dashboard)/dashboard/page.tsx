@@ -21,6 +21,7 @@ import { resources } from "@/lib/resources";
 import { countsAsOrder, countsAsSale, customerKey, DELIVERY_STATUSES, DELIVERY_STYLES, itemName, saleRevenue } from "@/lib/orders";
 import { COURIER_FINAL_STATUSES, courierCodAmount } from "@/lib/courier";
 import { buildBuckets, RangeSelector, type RangeKey } from "@/components/dashboard/RangeSelector";
+import { ItemsSold } from "@/components/dashboard/ItemsSold";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { lowStockLines, lowStockName, type LowStockLine } from "@/lib/lowStock";
 import { setLowStockIgnored } from "@/app/actions";
@@ -241,21 +242,10 @@ export default function Dashboard() {
     const orders = counted.filter(countsAsOrder).length;
     const pipeline = PIPELINE.map(p => ({ ...p, count: inPeriod.filter(s => s.deliveryStatus === p.key).length }));
 
-    const top = new Map<string, { name: string; units: number; revenue: number }>();
-    for (const sale of counted) {
-      for (const item of sale.items) {
-        const row = top.get(item.productId) ?? { name: item.product.name, units: 0, revenue: 0 };
-        row.units += item.quantity;
-        row.revenue += item.quantity * item.unitPrice;
-        top.set(item.productId, row);
-      }
-    }
-    const topProducts = [...top.values()].sort((a, b) => b.units - a.units || b.revenue - a.revenue).slice(0, 5);
-
     return {
       // Exchanges are in the revenue but not in the order count, which matches the bars.
       chart, revenue, orders, average: orders ? revenue / orders : 0,
-      pipeline, pipelineTotal: inPeriod.length, topProducts,
+      pipeline, pipelineTotal: inPeriod.length,
     };
   }, [sales, range, customStart, customEnd]);
 
@@ -426,7 +416,10 @@ export default function Dashboard() {
         </section>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      {/* Items sold, best sellers first, with its own Today / 7 days / 30 days */}
+      <ItemsSold sales={sales} loading={loading} className={cn(card, "p-5 sm:p-6")} />
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Order pipeline */}
         <section className={cn(card, "p-5 sm:p-6")} aria-labelledby="pipeline-title">
           <h2 id="pipeline-title" className="text-base font-bold text-foreground">Where orders are</h2>
@@ -455,37 +448,6 @@ export default function Dashboard() {
               );
             })}
           </ul>
-        </section>
-
-        {/* Best sellers */}
-        <section className={cn(card, "p-5 sm:p-6")} aria-labelledby="top-title">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 id="top-title" className="text-base font-bold text-foreground">Best sellers</h2>
-              <p className="text-[11px] text-muted-foreground">Items sold in {RANGE_LABEL[range]}</p>
-            </div>
-            <Link href="/analytics" className="flex items-center gap-0.5 text-[11px] font-semibold text-primary hover:underline">
-              More <ArrowRight size={10} />
-            </Link>
-          </div>
-          <ol className="mt-4 space-y-2.5">
-            {loading ? (
-              Array.from({ length: 4 }, (_, i) => <li key={i}><LowStockRowPlaceholder /></li>)
-            ) : period.topProducts.length === 0 ? (
-              <li className="py-8 text-center text-xs text-muted-foreground">No sales in this period yet.</li>
-            ) : (
-              period.topProducts.map((p, i) => (
-                <li key={p.name + i} className="flex items-center gap-3">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-muted text-xs font-black text-muted-foreground">{i + 1}</span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-xs font-semibold text-foreground">{p.name}</span>
-                    <span className="block text-[11px] text-muted-foreground">{formatNPR(p.revenue)}</span>
-                  </span>
-                  <span className="shrink-0 text-xs font-bold text-foreground">{p.units} sold</span>
-                </li>
-              ))
-            )}
-          </ol>
         </section>
 
         {/* Low stock */}

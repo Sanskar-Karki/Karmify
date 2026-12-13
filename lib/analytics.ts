@@ -221,6 +221,8 @@ export const CHANNEL_NOTES: Record<ChannelKey, string> = {
 export function channelOf(sale: Pick<AnalyticsSale, "source" | "courierTrackingCode" | "customerAddress" | "deliveryAmount" | "deliveryVia">): ChannelKey {
   if (sale.source === "website") return "website";
   if (sale.courierTrackingCode) return "upaya";
+  // Our own staff delivering is a delivery; a ride app (Yango) is its own channel.
+  if (sale.deliveryVia === "self") return "delivery";
   if (sale.deliveryVia) return "instant";
   if (!sale.customerAddress?.trim() && !(sale.deliveryAmount > 0)) return "store";
   return "delivery";
