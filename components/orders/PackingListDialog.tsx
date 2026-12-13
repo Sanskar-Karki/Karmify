@@ -11,6 +11,7 @@ import { useValleyLocations } from "@/lib/useValleyLocations";
 import { codToCollect, deliveryAddress, instantCourierLabel, itemOptions } from "@/lib/orders";
 import { cn, formatNPR } from "@/lib/utils";
 import type { Sale } from "@/lib/types";
+import { formatNepal } from "@/lib/nepalTime";
 
 // What to pack for the ticked orders: every product (per size and colour) added
 // up across them, and each order's own contents. Units already returned and
@@ -309,7 +310,7 @@ export function PackingListDialog({ open, onClose, orders }: { open: boolean; on
         <div className="packing-print-root" style={{ fontFamily: "Arial, sans-serif", color: "#000", padding: "10mm", fontSize: "10pt" }}>
           <style>{"@media print { @page { size: A4; margin: 0; } }"}</style>
           <h1 style={{ fontSize: "16pt", margin: "0 0 2mm" }}>Packing list{areaLabel ? ` · ${areaLabel}` : ""}</h1>
-          <p style={{ margin: "0 0 5mm" }}>{packOrders.length} orders · {pieces} pieces · {new Date().toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}</p>
+          <p style={{ margin: "0 0 5mm" }}>{packOrders.length} orders · {pieces} pieces · {formatNepal(new Date(), "en-GB", { dateStyle: "medium", timeStyle: "short" })}</p>
           <table style={{ width: "100%", borderCollapse: "collapse", marginBottom: "8mm" }}>
             <thead>
               <tr>{["✓", "Product", "Size", "Colour", "Qty", "Orders"].map(h => <th key={h} style={{ textAlign: "left", borderBottom: "1.5pt solid #000", padding: "2mm 1.5mm" }}>{h}</th>)}</tr>

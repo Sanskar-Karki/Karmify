@@ -10,7 +10,8 @@ import { cn, formatNPR } from "@/lib/utils";
 import { verifyOwnerPassword } from "@/app/actions";
 import { OwnerPasswordDialog } from "@/components/shared/OwnerPasswordDialog";
 import { DELIVERY_STATUSES, DELIVERY_STYLES } from "@/lib/orders";
-import { DateRangeCalendar, fromDateKey, shortDay, toDateKey } from "@/components/shared/DateRangeCalendar";
+import { DateRangeCalendar, shortDay } from "@/components/shared/DateRangeCalendar";
+import { nepalDayKey, nepalDayStart } from "@/lib/nepalTime";
 import { buildAnalytics, change, periodFor, RANGES, type Ranked, type RangeKey } from "@/lib/analytics";
 import { AnalyticsBodyPlaceholder, ChartPlaceholder } from "@/components/skeletons/placeholders";
 import { CompareDialog } from "@/components/analytics/CompareDialog";
@@ -185,7 +186,7 @@ export function AnalyticsView({ sales, products, categories, loading }: ViewProp
 
   const data = useMemo(() => {
     const earliest = sales.length ? new Date(Math.min(...sales.map(s => new Date(s.createdAt).getTime()))) : null;
-    const dates = custom ? { start: fromDateKey(custom.start), end: fromDateKey(custom.end) } : undefined;
+    const dates = custom ? { start: nepalDayStart(custom.start), end: nepalDayStart(custom.end) } : undefined;
     const period = periodFor(range, new Date(), earliest, dates);
     return { period, ...buildAnalytics(sales, products, categories, period) };
   }, [sales, products, categories, range, custom]);
@@ -196,11 +197,10 @@ export function AnalyticsView({ sales, products, categories, loading }: ViewProp
   const rangeLabel = range === "custom" ? customLabel : RANGES.find(r => r.key === range)?.label ?? "";
   const totalOutcomes = data.outcomes.reduce((n, o) => n + o.orders, 0);
   // The Customers table showing exactly the parcels behind "Sent with Upaya": same days, by send date.
-  const lastDay = new Date(data.period.end);
-  lastDay.setDate(lastDay.getDate() - 1);
+  const lastDay = nepalDayKey(data.period.end.getTime() - 1);
   const upayaOrdersHref = range === "all"
     ? "/customers?source=upaya"
-    : `/customers?source=upaya&filter=custom&from=${toDateKey(data.period.start)}&to=${toDateKey(lastDay)}`;
+    : `/customers?source=upaya&filter=custom&from=${nepalDayKey(data.period.start)}&to=${lastDay}`;
 
   return (
     <div className="space-y-5 pb-28">

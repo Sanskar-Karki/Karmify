@@ -5,6 +5,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { pushNotification } from "@/lib/push";
 import type { Tenant } from "@/lib/tenant";
+import { nepalTodayKey } from "@/lib/nepalTime";
 
 // Best-effort helpers used by the action modules. They run after the real work
 // has committed, so they must never throw: reporting a saved sale as failed
@@ -48,7 +49,7 @@ export async function notify(
  * time, so orders placed before 05:45 local don't carry yesterday's date.
  */
 export function documentStem(series: "INV" | "PO") {
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kathmandu" }).format(new Date());
+  const today = nepalTodayKey();
   return `${series}-${today.replace(/-/g, "")}-`;
 }
 

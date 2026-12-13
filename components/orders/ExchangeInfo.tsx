@@ -9,12 +9,13 @@ import { exchangeLineName, exchangeOf } from "@/lib/exchange";
 import { mutate } from "@/lib/mutate";
 import { cn, formatNPR } from "@/lib/utils";
 import type { Sale } from "@/lib/types";
+import { formatNepalDate } from "@/lib/nepalTime";
 
 // The exchange side of an order (lib/exchange.ts): a badge for lists, the box on
 // an exchange order that tracks the old items coming back, and the note on the
 // original order saying where its items went.
 
-const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+const day = (iso: string) => formatNepalDate(iso, undefined, { day: "numeric", month: "short" });
 
 /** "Exchange" pill: amber while the old items are on their way back, green once they're in. */
 export function ExchangeBadge({ sale, className }: { sale: Sale; className?: string }) {

@@ -24,6 +24,7 @@ import { VariantMatrix } from "@/components/shared/VariantStock";
 import { RestockDialog } from "@/components/products/RestockDialog";
 import type { ActionResult } from "@/lib/types";
 import { useOwnerUnlocked } from "@/lib/ownerLock";
+import { formatNepal, formatNepalDate } from "@/lib/nepalTime";
 
 type History = Awaited<ReturnType<typeof getProductHistory>> extends ActionResult<infer T> ? T : never;
 type MovementFilter = "all" | "in" | "out" | "returns" | "adjust";
@@ -47,7 +48,7 @@ const FILTERS: { id: MovementFilter; label: string }[] = [
 ];
 
 const dateTime = (value: Date | string) =>
-  new Date(value).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+  formatNepal(value, undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 
 export default function ProductDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -318,7 +319,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                     <span className={cn("block rounded-full px-2 py-0.5 text-[9px] font-extrabold uppercase", DELIVERY_STYLES[line.sale.deliveryStatus] ?? DELIVERY_STYLES.IN_PROCESS)}>
                       {DELIVERY_STATUSES.find(d => d.value === line.sale.deliveryStatus)?.label ?? line.sale.deliveryStatus}
                     </span>
-                    <span className="mt-0.5 block text-[10px] text-muted-foreground">{new Date(line.sale.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span>
+                    <span className="mt-0.5 block text-[10px] text-muted-foreground">{formatNepalDate(line.sale.createdAt, undefined, { day: "numeric", month: "short" })}</span>
                   </span>
                 </Link>
               </li>

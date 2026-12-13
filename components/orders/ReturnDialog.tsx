@@ -30,6 +30,8 @@ function ReturnForm({ sale, held, onClose, onDone }: { sale: Sale; held?: Held; 
   );
   const [markReturned, setMarkReturned] = useState(false);
   const [saving, setSaving] = useState(false);
+  // A cancelled order's items go back on the shelf; the order stays Cancelled.
+  const cancelled = sale.deliveryStatus === "CANCELLED";
 
   const units = Object.values(picked).reduce((sum, n) => sum + n, 0);
   const everything = returnable.length > 0 && returnable.every(l => (picked[l.item.id] ?? 0) >= l.left);
@@ -58,7 +60,7 @@ function ReturnForm({ sale, held, onClose, onDone }: { sale: Sale; held?: Held; 
       () => returnSaleItems(
         sale.id,
         Object.entries(picked).map(([itemId, quantity]) => ({ itemId, quantity })),
-        { markReturned: everything || markReturned }
+        { markReturned: !cancelled && (everything || markReturned) }
       ),
       {
         success: data =>
@@ -79,8 +81,10 @@ function ReturnForm({ sale, held, onClose, onDone }: { sale: Sale; held?: Held; 
       open
       onClose={onClose}
       icon={RotateCcw}
-      title={`Return items from ${sale.invoiceNumber}`}
-      description="Tick what came back. Those units go back into stock, to the same size and colour."
+      title={cancelled ? `Put back the items of ${sale.invoiceNumber}` : `Return items from ${sale.invoiceNumber}`}
+      description={cancelled
+        ? "This order was cancelled. Tick what's back on the shelf: those units go back into stock, to the same size and colour."
+        : "Tick what came back. Those units go back into stock, to the same size and colour."}
       size="md"
       busy={saving}
       dirty={units > 0 && returnable.length > 1}
@@ -88,7 +92,7 @@ function ReturnForm({ sale, held, onClose, onDone }: { sale: Sale; held?: Held; 
         <>
           <Button variant="secondary" onClick={onClose} disabled={saving} className="flex-1">Cancel</Button>
           <Button onClick={save} loading={saving} disabled={units === 0} className="flex-1">
-            {saving ? "Saving…" : units > 0 ? `Return & restock ${units}` : "Choose items"}
+            {saving ? "Saving…" : units > 0 ? `${cancelled ? "Restock" : "Return & restock"} ${units}` : "Choose items"}
           </Button>
         </>
       }
@@ -141,7 +145,9 @@ function ReturnForm({ sale, held, onClose, onDone }: { sale: Sale; held?: Held; 
           <div className="space-y-2 rounded-xl bg-muted/40 p-3 text-xs">
             <p className="flex justify-between"><span>Going back into stock</span><span className="font-bold">{units} unit{units === 1 ? "" : "s"}</span></p>
             <p className="flex justify-between text-muted-foreground"><span>Value of returned items</span><span>{formatNPR(value)}</span></p>
-            {everything ? (
+            {cancelled ? (
+              <p className="text-[11px] text-muted-foreground">The order stays Cancelled.</p>
+            ) : everything ? (
               <p className="text-[11px] text-muted-foreground">Everything is coming back, so the order will be marked Returned.</p>
             ) : (
               <label className="flex items-center gap-2 text-[12px] cursor-pointer">

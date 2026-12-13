@@ -10,6 +10,7 @@ import { Dropdown } from "@/components/shared/Dropdown";
 import { formatNPR } from "@/lib/utils";
 import { itemOptionsText } from "@/lib/orders";
 import type { StoreProfile } from "@/lib/storeProfile";
+import { formatNepal } from "@/lib/nepalTime";
 
 /** What a receipt needs from a sale (any saved sale, today's or old). */
 export interface ReceiptSale {
@@ -81,7 +82,7 @@ export function SaleReceipt({ sale, store }: { sale: ReceiptSale; store: StorePr
       <div className="mt-3 border-t border-dashed border-black pt-2 space-y-0.5">
         <div className={row}><span>Customer</span><span className="text-right font-semibold">{sale.customerName ?? "Walk-in Customer"}</span></div>
         {sale.customer && <div className={row}><span>Customer ID</span><span className="font-mono">{sale.customer.code}</span></div>}
-        <div className={row}><span>Date</span><span className="text-right">{new Date(sale.createdAt).toLocaleString()}</span></div>
+        <div className={row}><span>Date</span><span className="text-right">{formatNepal(sale.createdAt)}</span></div>
         <div className={row}><span>Payment</span><span className="text-right font-semibold">{paymentLabel(sale)}</span></div>
       </div>
 

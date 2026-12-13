@@ -26,7 +26,7 @@ import { resources } from "@/lib/resources";
 import { fetchResource } from "@/lib/resourceCache";
 import { mutate } from "@/lib/mutate";
 import { PAY_VIA_LABEL, ONLINE_VIAS, paymentPartsLabel, type OnlineVia, type PaymentPart } from "@/lib/payments";
-import { countsAsSale, saleRevenue, deliveryAddress, isExchangeOrder, findCustomerMatches, itemOptions, itemOptionsText, PAYMENT_STYLES, type CustomerMatch } from "@/lib/orders";
+import { countsAsOrder, countsAsSale, saleRevenue, deliveryAddress, findCustomerMatches, itemOptions, itemOptionsText, PAYMENT_STYLES, type CustomerMatch } from "@/lib/orders";
 import { altPhoneProblem, nameProblem, normalizePhone, parseCustomerCode, phoneProblem } from "@/lib/customerIdentity";
 import { useStoreProfile } from "@/lib/storeProfile";
 import { shopOfProducts, useShop } from "@/lib/shop";
@@ -41,6 +41,7 @@ const pickAxes = (p: { variants: { size: string; color: string }[] }) => {
   return sizes && colours ? "colour and size" : colours ? "colour" : "size";
 };
 import type { ActionResult, Product, Sale } from "@/lib/types";
+import { formatNepal, formatNepalDate, nepalDayKey, nepalTodayKey } from "@/lib/nepalTime";
 
 interface CartItem {
   productId: string;
@@ -639,8 +640,8 @@ export default function SalesPage() {
   };
 
   // Today's sales for the header (Nepal date), without delivery, as on the Dashboard.
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kathmandu" }).format(new Date());
-  const todaySales = sales.filter(s => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kathmandu" }).format(new Date(s.createdAt)) === today);
+  const today = nepalTodayKey();
+  const todaySales = sales.filter(s => nepalDayKey(s.createdAt) === today);
   const todayTotal = todaySales.filter(countsAsSale).reduce((sum, s) => sum + saleRevenue(s), 0);
 
   /** Clears the order just completed or saved, ready for the next one. */
@@ -918,7 +919,7 @@ export default function SalesPage() {
           <div className="flex gap-2">
             <div className="rounded-xl border border-border/80 bg-card px-4 py-2">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Orders today</p>
-              <p className="text-lg font-extrabold leading-tight">{todaySales.filter(s => s.kind !== "pr" && !isExchangeOrder(s)).length}</p>
+              <p className="text-lg font-extrabold leading-tight">{todaySales.filter(countsAsOrder).length}</p>
             </div>
             <div className="rounded-xl border border-border/80 bg-card px-4 py-2">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Sales today</p>
@@ -1285,7 +1286,7 @@ export default function SalesPage() {
                               <span className="rounded bg-muted px-1.5 text-[10px] font-semibold text-muted-foreground">Same {m.by}</span>
                             </span>
                             <span className="block truncate text-[11px] text-muted-foreground">
-                              {[m.phone, m.address, `${m.orders} order${m.orders === 1 ? "" : "s"}`, `last ${new Date(m.lastOrderAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`].filter(Boolean).join(" · ")}
+                              {[m.phone, m.address, `${m.orders} order${m.orders === 1 ? "" : "s"}`, `last ${formatNepalDate(m.lastOrderAt, "en-GB", { day: "numeric", month: "short" })}`].filter(Boolean).join(" · ")}
                             </span>
                           </span>
                           <span className="shrink-0 rounded-md bg-primary px-2 py-1 text-[11px] font-semibold text-primary-foreground">Same person</span>
@@ -1829,7 +1830,7 @@ export default function SalesPage() {
                         <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded-full whitespace-nowrap bg-primary/10 dark:bg-primary/20 text-primary dark:text-red-400">PR</span>
                       )}
                     </p>
-                    <p className="text-[11px] text-muted-foreground truncate">{s.customerName ?? "Walk-in"} · {new Date(s.createdAt).toLocaleDateString()}</p>
+                    <p className="text-[11px] text-muted-foreground truncate">{s.customerName ?? "Walk-in"} · {formatNepalDate(s.createdAt)}</p>
                   </div>
                   <div className="text-right shrink-0">
                     <p className="text-xs font-extrabold">{formatNPR(s.totalAmount)}</p>
@@ -1894,7 +1895,7 @@ export default function SalesPage() {
             <div className="border-t border-dashed border-border/60 pt-4 space-y-2 text-xs">
               <div className="flex justify-between gap-3"><span className="text-muted-foreground">Customer</span><span className="font-semibold text-right">{lastSale.customerName ?? "Walk-in Customer"}</span></div>
               {lastSale.customer && <div className="flex justify-between gap-3"><span className="text-muted-foreground">Customer ID</span><span className="font-semibold font-mono text-right">{lastSale.customer.code}</span></div>}
-              <div className="flex justify-between gap-3"><span className="text-muted-foreground">Date</span><span className="font-semibold text-right">{new Date(lastSale.createdAt).toLocaleString()}</span></div>
+              <div className="flex justify-between gap-3"><span className="text-muted-foreground">Date</span><span className="font-semibold text-right">{formatNepal(lastSale.createdAt)}</span></div>
               <div className="flex justify-between gap-3"><span className="text-muted-foreground">Payment</span><span className="font-semibold text-right">{lastSale.kind === "pr"
                 ? "PR · given free"
                 : receiptExtras.walkIn

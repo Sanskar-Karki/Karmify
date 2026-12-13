@@ -9,7 +9,8 @@ import { ArrowDownRight, ArrowUpRight, Columns2, Eye, EyeOff, Lock, Minus } from
 import { Modal } from "@/components/shared/Modal";
 import { Dropdown } from "@/components/shared/Dropdown";
 import { OwnerPasswordDialog } from "@/components/shared/OwnerPasswordDialog";
-import { fromDateKey, shortDay, toDateKey } from "@/components/shared/DateRangeCalendar";
+import { shortDay } from "@/components/shared/DateRangeCalendar";
+import { nepalDate, nepalDayKey, nepalDayStart, nepalStartOfDay, nepalTodayKey } from "@/lib/nepalTime";
 import { verifyOwnerPassword } from "@/app/actions";
 import { buildAnalytics, change, type Analytics, type Period } from "@/lib/analytics";
 import { cn, formatNPR } from "@/lib/utils";
@@ -29,25 +30,31 @@ type Props = {
 /** One side: a month ("2026-12"), a year ("y2026"), or custom days. */
 type Side = { pick: string; from: string; to: string };
 
-const monthKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+/** The Nepal month of an instant, as "2026-12". */
+const monthKey = (d: Date | number) => nepalDayKey(d).slice(0, 7);
+/** The month key `by` months after "2026-12". */
+const shiftMonth = (key: string, by: number) => {
+  const [y, m] = key.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + by, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+};
 const monthName = (key: string) => {
   const [y, m] = key.split("-").map(Number);
   return new Date(y, m - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
 };
 
-/** The days a side covers, as [start, end) at local midnight. */
+/** The days a side covers, as [start, end) at Nepal midnight. */
 function spanOf(side: Side): { start: Date; end: Date } | null {
   if (side.pick === "custom") {
     if (!side.from || !side.to || side.from > side.to) return null;
-    const end = fromDateKey(side.to);
-    return { start: fromDateKey(side.from), end: new Date(end.getFullYear(), end.getMonth(), end.getDate() + 1) };
+    return { start: nepalDayStart(side.from), end: nepalStartOfDay(nepalDayStart(side.to), 1) };
   }
   if (side.pick.startsWith("y")) {
     const y = Number(side.pick.slice(1));
-    return { start: new Date(y, 0, 1), end: new Date(y + 1, 0, 1) };
+    return { start: nepalDate(y, 0, 1), end: nepalDate(y + 1, 0, 1) };
   }
   const [y, m] = side.pick.split("-").map(Number);
-  return { start: new Date(y, m - 1, 1), end: new Date(y, m, 1) };
+  return { start: nepalDate(y, m - 1, 1), end: nepalDate(y, m, 1) };
 }
 
 function labelOf(side: Side) {
@@ -98,22 +105,22 @@ function Bars({ left, right }: { left: number; right: number }) {
 type Line = { key: string; label: string; left: number; right: number; format: (n: number) => string; goodWhenUp?: boolean; hint?: string; bars?: boolean; hidden?: boolean };
 
 export function CompareDialog({ open, onClose, sales, products, categories, grossProfitVisible, onGrossProfitVisible }: Props) {
-  const now = new Date();
-  const thisMonth = monthKey(now);
-  const lastMonth = monthKey(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+  const today = nepalTodayKey();
+  const thisMonth = today.slice(0, 7);
+  const lastMonth = shiftMonth(thisMonth, -1);
   const [left, setLeft] = useState<Side>({ pick: lastMonth, from: "", to: "" });
   const [right, setRight] = useState<Side>({ pick: thisMonth, from: "", to: "" });
   const [asking, setAsking] = useState(false);
 
   // Every month since the first order, newest first, then each year, then custom dates.
   const options = useMemo(() => {
-    const first = sales.length ? new Date(Math.min(...sales.map(s => new Date(s.createdAt).getTime()))) : now;
+    const firstMonth = sales.length ? monthKey(Math.min(...sales.map(s => new Date(s.createdAt).getTime()))) : thisMonth;
     const months: { value: string; label: string }[] = [];
-    for (let d = new Date(now.getFullYear(), now.getMonth(), 1); d >= new Date(first.getFullYear(), first.getMonth(), 1); d = new Date(d.getFullYear(), d.getMonth() - 1, 1)) {
-      months.push({ value: monthKey(d), label: monthName(monthKey(d)) });
+    for (let key = thisMonth; key >= firstMonth; key = shiftMonth(key, -1)) {
+      months.push({ value: key, label: monthName(key) });
     }
     const years: { value: string; label: string }[] = [];
-    for (let y = now.getFullYear(); y >= first.getFullYear(); y--) years.push({ value: `y${y}`, label: `Year ${y}` });
+    for (let y = Number(thisMonth.slice(0, 4)); y >= Number(firstMonth.slice(0, 4)); y--) years.push({ value: `y${y}`, label: `Year ${y}` });
     return [...months, ...years, { value: "custom", label: "Custom dates…" }];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sales]);
@@ -137,7 +144,7 @@ export function CompareDialog({ open, onClose, sales, products, categories, gros
         <Dropdown
           aria-label={which === "left" ? "Period A" : "Period B"}
           value={side.pick}
-          onChange={v => set({ ...side, pick: v, ...(v === "custom" && !side.from ? { from: toDateKey(new Date(now.getFullYear(), now.getMonth(), 1)), to: toDateKey(now) } : {}) })}
+          onChange={v => set({ ...side, pick: v, ...(v === "custom" && !side.from ? { from: `${thisMonth}-01`, to: today } : {}) })}
           options={options}
           triggerClassName="py-2 bg-card"
         />

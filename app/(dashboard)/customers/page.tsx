@@ -50,6 +50,7 @@ import { useStoreProfile } from "@/lib/storeProfile";
 import { channelOf, upayaSentAt, upayaTotals } from "@/lib/analytics";
 import { DateRangeCalendar, shortDay } from "@/components/shared/DateRangeCalendar";
 import type { Sale } from "@/lib/types";
+import { formatNepalDate, formatNepalTime, nepalDayStart, nepalParts, nepalStartOfDay, nepalStartOfMonth } from "@/lib/nepalTime";
 
 type DeliveryStatus = "IN_PROCESS" | "DELIVERED" | "RETURN_PROCESS" | "RETURNED" | "CANCELLED";
 
@@ -177,52 +178,25 @@ function orderTypeOf(sale: Sale): OrderType {
 
 const BLANK_EDIT = { customerName: "", customerPhone: "", customerAltPhone: "", customerAddress: "", codAmount: "", deliveryAmount: "", deliveryStatus: "IN_PROCESS" };
 
-function startOfDay(d: Date) {
-  const x = new Date(d);
-  x.setHours(0, 0, 0, 0);
-  return x;
-}
-
-/** "YYYY-MM-DD" from a date input, read as local time rather than UTC. */
-const localDay = (value: string) => new Date(`${value}T00:00:00`);
-
+/** Whether an order falls in the date filter. Days are Nepal days, whatever the device's clock is set to. */
 function isWithinDateFilter(dateStr: string | Date, filter: string, customStart: string, customEnd: string) {
   if (filter === "all") return true;
   const date = new Date(dateStr);
-  const today = startOfDay(new Date());
+  const now = new Date();
+  const day = (offset: number) => nepalStartOfDay(now, offset);
+  const today = day(0);
 
   if (filter === "today") return date >= today;
-  if (filter === "yesterday") {
-    const yStart = new Date(today);
-    yStart.setDate(yStart.getDate() - 1);
-    return date >= yStart && date < today;
-  }
-  if (filter === "3days") {
-    const start = new Date(today);
-    start.setDate(start.getDate() - 2);
-    return date >= start;
-  }
-  if (filter === "7days" || filter === "30days") {
-    const start = new Date(today);
-    start.setDate(start.getDate() - (filter === "7days" ? 6 : 29));
-    return date >= start;
-  }
-  if (filter === "lastmonth") {
-    return date >= new Date(today.getFullYear(), today.getMonth() - 1, 1) && date < new Date(today.getFullYear(), today.getMonth(), 1);
-  }
-  if (filter === "week") {
-    const start = new Date(today);
-    start.setDate(start.getDate() - start.getDay());
-    return date >= start;
-  }
-  if (filter === "month") return date >= new Date(today.getFullYear(), today.getMonth(), 1);
+  if (filter === "yesterday") return date >= day(-1) && date < today;
+  if (filter === "3days") return date >= day(-2);
+  if (filter === "7days" || filter === "30days") return date >= day(filter === "7days" ? -6 : -29);
+  if (filter === "lastmonth") return date >= nepalStartOfMonth(now, -1) && date < nepalStartOfMonth(now);
+  // The week starts on Sunday.
+  if (filter === "week") return date >= day(-nepalParts(now).weekday);
+  if (filter === "month") return date >= nepalStartOfMonth(now);
   if (filter === "custom") {
-    if (customStart && date < localDay(customStart)) return false;
-    if (customEnd) {
-      const end = localDay(customEnd);
-      end.setDate(end.getDate() + 1);
-      if (date >= end) return false;
-    }
+    if (customStart && date < nepalDayStart(customStart)) return false;
+    if (customEnd && date >= nepalStartOfDay(nepalDayStart(customEnd), 1)) return false;
   }
   return true;
 }
@@ -1037,7 +1011,7 @@ export default function CustomersPage() {
                         <div className="shrink-0 text-right">
                           <CodAmount sale={sale} />
                           <p className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
-                            {new Date(sale.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}, {new Date(sale.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                            {formatNepalDate(sale.createdAt, undefined, { day: "numeric", month: "short" })}, {formatNepalTime(sale.createdAt, [], { hour: "numeric", minute: "2-digit" })}
                           </p>
                         </div>
                       </div>
@@ -1059,7 +1033,7 @@ export default function CustomersPage() {
                       )}
                       {byUpayaSend && sale.courierBookedAt && (
                         <p className="mt-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
-                          Sent with Upaya {new Date(sale.courierBookedAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}, {new Date(sale.courierBookedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                          Sent with Upaya {formatNepalDate(sale.courierBookedAt, undefined, { day: "numeric", month: "short" })}, {formatNepalTime(sale.courierBookedAt, [], { hour: "numeric", minute: "2-digit" })}
                         </p>
                       )}
                       {(sale.courierStatus || instantCourierLabel(sale.deliveryVia) || referralLabel(sale.referral)) && (
@@ -1170,11 +1144,11 @@ export default function CustomersPage() {
                     </td>
                     <td className="px-5 py-3.5 text-xs text-muted-foreground font-medium hidden sm:table-cell">{pager.offset + i + 1}</td>
                     <td className="px-5 py-3.5 text-xs text-muted-foreground font-medium whitespace-nowrap hidden md:table-cell">
-                      {new Date(sale.createdAt).toLocaleDateString()}
-                      <span className="block text-[11px] font-normal tabular-nums">{new Date(sale.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
+                      {formatNepalDate(sale.createdAt)}
+                      <span className="block text-[11px] font-normal tabular-nums">{formatNepalTime(sale.createdAt, [], { hour: "numeric", minute: "2-digit" })}</span>
                       {byUpayaSend && sale.courierBookedAt && (
                         <span className="mt-1 block text-[10px] font-bold text-emerald-700 dark:text-emerald-400" title="When it was sent with Upaya">
-                          Sent {new Date(sale.courierBookedAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}, {new Date(sale.courierBookedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                          Sent {formatNepalDate(sale.courierBookedAt, undefined, { day: "numeric", month: "short" })}, {formatNepalTime(sale.courierBookedAt, [], { hour: "numeric", minute: "2-digit" })}
                         </span>
                       )}
                     </td>
@@ -1193,7 +1167,7 @@ export default function CustomersPage() {
                         )}
                         <ExchangeBadge sale={sale} className="whitespace-nowrap" />
                       </div>
-                      <p className="text-[11px] text-muted-foreground mt-0.5 md:hidden">{new Date(sale.createdAt).toLocaleDateString()} · {new Date(sale.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</p>
+                      <p className="text-[11px] text-muted-foreground mt-0.5 md:hidden">{formatNepalDate(sale.createdAt)} · {formatNepalTime(sale.createdAt, [], { hour: "numeric", minute: "2-digit" })}</p>
                     </td>
                     <td className="px-5 py-3.5 font-semibold text-xs">
                       {sale.customerName || "Walk-in Customer"}
@@ -1474,7 +1448,7 @@ export default function CustomersPage() {
                 </p>
                 <p className="mt-0.5 text-muted-foreground">
                   {sale.customerPhone ? `${sale.customerPhone} · ` : ""}
-                  {sale.items.reduce((n, i) => n + i.quantity, 0)} item(s) · {new Date(sale.createdAt).toLocaleDateString()}
+                  {sale.items.reduce((n, i) => n + i.quantity, 0)} item(s) · {formatNepalDate(sale.createdAt)}
                 </p>
                 {sale.courierTrackingCode && sale.courierStatus !== "cancelled" && (
                   <p className="mt-0.5 font-semibold text-amber-700 dark:text-amber-400">

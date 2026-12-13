@@ -1,5 +1,6 @@
 import { PAY_VIA_LABEL, readPayments } from "@/lib/payments";
 import { countsAsOrder, countsAsSale, customerKey, itemOptions } from "@/lib/orders";
+import { addDaysTo, formatNepalDate, nepalParts, nepalStartOfDay, nepalStartOfHour, nepalStartOfMonth } from "@/lib/nepalTime";
 
 // Sales analytics, worked out in the browser from the orders Karmify already
 // loads. Kept free of React so it can be tested on its own.
@@ -53,8 +54,10 @@ type Bucket = "hour" | "day" | "week" | "month";
 export type Period = { start: Date; end: Date; prevStart: Date | null; prevEnd: Date | null; bucket: Bucket };
 
 const DAY = 24 * 60 * 60 * 1000;
-const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+// Days, months and hours are Nepal's, whatever the device's clock is set to.
+const startOfDay = (d: Date) => nepalStartOfDay(d);
+const addDays = addDaysTo;
+const yearStart = (d: Date, addYears = 0) => nepalStartOfMonth(d, -nepalParts(d).month + addYears * 12);
 
 /** Day buckets for short spans, weeks for a few months, months beyond that. */
 const bucketForDays = (days: number): Bucket => (days > 120 ? "month" : days > 45 ? "week" : "day");
@@ -84,17 +87,17 @@ export function periodFor(key: RangeKey, now: Date, earliest: Date | null, custo
     case "30d": return rolling(30, "day");
     case "90d": return rolling(90, "week");
     case "month": {
-      const start = new Date(now.getFullYear(), now.getMonth(), 1);
-      return { start, end: tomorrow, prevStart: new Date(now.getFullYear(), now.getMonth() - 1, 1), prevEnd: start, bucket: "day" };
+      const start = nepalStartOfMonth(now);
+      return { start, end: tomorrow, prevStart: nepalStartOfMonth(now, -1), prevEnd: start, bucket: "day" };
     }
     case "lastMonth": {
-      const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-      const end = new Date(now.getFullYear(), now.getMonth(), 1);
-      return { start, end, prevStart: new Date(now.getFullYear(), now.getMonth() - 2, 1), prevEnd: start, bucket: "day" };
+      const start = nepalStartOfMonth(now, -1);
+      const end = nepalStartOfMonth(now);
+      return { start, end, prevStart: nepalStartOfMonth(now, -2), prevEnd: start, bucket: "day" };
     }
     case "year": {
-      const start = new Date(now.getFullYear(), 0, 1);
-      return { start, end: tomorrow, prevStart: new Date(now.getFullYear() - 1, 0, 1), prevEnd: start, bucket: "month" };
+      const start = yearStart(now);
+      return { start, end: tomorrow, prevStart: yearStart(now, -1), prevEnd: start, bucket: "month" };
     }
     case "custom": {
       if (!custom) return periodFor("30d", now, earliest);
@@ -178,21 +181,24 @@ const inPeriod = (sale: AnalyticsSale, start: Date, end: Date) => {
 };
 
 function bucketStart(d: Date, bucket: Bucket) {
-  if (bucket === "hour") return new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours());
-  if (bucket === "month") return new Date(d.getFullYear(), d.getMonth(), 1);
+  if (bucket === "hour") return nepalStartOfHour(d);
+  if (bucket === "month") return nepalStartOfMonth(d);
   const day = startOfDay(d);
-  if (bucket === "week") return addDays(day, -((day.getDay() + 6) % 7)); // weeks start on Monday
+  if (bucket === "week") return addDays(day, -((nepalParts(day).weekday + 6) % 7)); // weeks start on Monday
   return day;
 }
 function nextBucket(d: Date, bucket: Bucket) {
-  if (bucket === "hour") return new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() + 1);
-  if (bucket === "month") return new Date(d.getFullYear(), d.getMonth() + 1, 1);
+  if (bucket === "hour") return new Date(d.getTime() + 3_600_000);
+  if (bucket === "month") return nepalStartOfMonth(d, 1);
   return addDays(d, bucket === "week" ? 7 : 1);
 }
 function bucketLabel(d: Date, bucket: Bucket) {
-  if (bucket === "hour") return `${d.getHours() % 12 === 0 ? 12 : d.getHours() % 12}${d.getHours() < 12 ? "am" : "pm"}`;
-  if (bucket === "month") return d.toLocaleDateString("en-GB", { month: "short", year: "2-digit" });
-  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  if (bucket === "hour") {
+    const { hour } = nepalParts(d);
+    return `${hour % 12 === 0 ? 12 : hour % 12}${hour < 12 ? "am" : "pm"}`;
+  }
+  if (bucket === "month") return formatNepalDate(d, "en-GB", { month: "short", year: "2-digit" });
+  return formatNepalDate(d, "en-GB", { day: "numeric", month: "short" });
 }
 
 export type ChannelKey = "website" | "upaya" | "instant" | "store" | "delivery";
@@ -411,9 +417,9 @@ export function buildAnalytics(
       // Ranked by orders, so an exchange only adds its money to an area already listed.
       if (order || areaMap.has(area.toLowerCase())) add(areaMap, area.toLowerCase(), area, order, value);
     }
-    const created = new Date(sale.createdAt);
-    weekdayCounts[(created.getDay() + 6) % 7] += order;
-    hourCounts[created.getHours()] += order;
+    const created = nepalParts(sale.createdAt);
+    weekdayCounts[(created.weekday + 6) % 7] += order;
+    hourCounts[created.hour] += order;
   }
 
   const outcomeCounts = new Map<string, number>();

@@ -16,6 +16,7 @@ import { mutate } from "@/lib/mutate";
 import { useUrlState } from "@/lib/useUrlState";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { lowStockLines, lowStockName, type LowStockLine } from "@/lib/lowStock";
+import { formatNepalDate, formatNepalTime } from "@/lib/nepalTime";
 
 type MovementType = "STOCK_IN" | "STOCK_OUT" | "DAMAGED" | "RETURNED" | "ADJUSTMENT";
 
@@ -325,8 +326,8 @@ export default function InventoryPage() {
                       <p className="text-[11px] text-muted-foreground min-w-[240px] whitespace-normal break-words">{mov.notes ?? "—"}</p>
                     </td>
                     <td className="px-4 py-3.5 text-right">
-                      <p className="text-[11px] text-muted-foreground whitespace-nowrap">{new Date(mov.createdAt).toLocaleDateString("en-US", { day: "2-digit", month: "short", year: "numeric" })}</p>
-                      <p className="text-[11px] text-muted-foreground/80 whitespace-nowrap">{new Date(mov.createdAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</p>
+                      <p className="text-[11px] text-muted-foreground whitespace-nowrap">{formatNepalDate(mov.createdAt, "en-US", { day: "2-digit", month: "short", year: "numeric" })}</p>
+                      <p className="text-[11px] text-muted-foreground/80 whitespace-nowrap">{formatNepalTime(mov.createdAt, "en-US", { hour: "numeric", minute: "2-digit" })}</p>
                     </td>
                   </tr>
                 );

@@ -1,4 +1,5 @@
 import { WEBSITE_ORDER_NOTIFICATION } from "@/lib/orders";
+import { formatNepalDate, nepalDaysAgo } from "@/lib/nepalTime";
 
 // What each notification is about and where it leads, worked out from its
 // title and message (the table stores only title, message and type).
@@ -20,7 +21,7 @@ interface NotificationLike {
 export function notificationCategory(n: NotificationLike): NotificationCategory {
   const title = n.title.toLowerCase();
   // "Website size/item not in inventory" come from an order too, but they're fixed in Products.
-  if (n.title === WEBSITE_ORDER_NOTIFICATION || title.includes("order")) return "orders";
+  if (n.title === WEBSITE_ORDER_NOTIFICATION || title.includes("order") || title.includes("exchange")) return "orders";
   if (title.includes("low stock")) return "stock";
   if (title.includes("size") || title.includes("product") || title.includes("not in inventory")) return "products";
   if (title.includes("stock received") || /\bPO-\d/.test(n.message)) return "purchases";
@@ -47,7 +48,7 @@ export function notificationLink(n: NotificationLike): { href: string; label: st
     const po = n.message.match(PURCHASE_ORDER)?.[0];
     return { href: `/purchases${po ? q(po) : ""}`, label: "View purchase" };
   }
-  if (n.title === WEBSITE_ORDER_NOTIFICATION || title.includes("order")) {
+  if (n.title === WEBSITE_ORDER_NOTIFICATION || title.includes("order") || title.includes("exchange")) {
     const invoice = n.message.match(INVOICE)?.[0];
     return { href: `/customers${invoice ? q(invoice) : ""}`, label: invoice ? "Open order" : "View orders" };
   }
@@ -61,15 +62,13 @@ export function timeAgo(value: Date | string) {
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${hours}h ago`;
   const days = Math.floor(hours / 24);
-  return days < 7 ? `${days}d ago` : new Date(value).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return days < 7 ? `${days}d ago` : formatNepalDate(value, undefined, { day: "numeric", month: "short" });
 }
 
 /** "Today", "Yesterday", or the date, for grouping the list. */
 export function dayLabel(value: Date | string) {
-  const date = new Date(value);
-  const start = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const diff = Math.round((start(new Date()) - start(date)) / 86_400_000);
+  const diff = nepalDaysAgo(value);
   if (diff === 0) return "Today";
   if (diff === 1) return "Yesterday";
-  return date.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" });
+  return formatNepalDate(value, undefined, { weekday: "long", day: "numeric", month: "short" });
 }

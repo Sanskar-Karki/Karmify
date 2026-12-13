@@ -35,6 +35,7 @@ import { CustomerDetailPlaceholder } from "@/components/skeletons/placeholders";
 import type { Sale } from "@/lib/types";
 import { editedTotal, linesFromSale, linesGoods, linesSignature, OrderItemsEditor, stockChanges, type EditLine } from "@/components/orders/OrderItemsEditor";
 import { ItemChangeConfirm } from "@/components/orders/ItemChangeConfirm";
+import { formatNepal, formatNepalDate } from "@/lib/nepalTime";
 
 type DeliveryStatus = "IN_PROCESS" | "DELIVERED" | "RETURN_PROCESS" | "RETURNED" | "CANCELLED";
 type OrderFilter = "all" | DeliveryStatus;
@@ -279,7 +280,7 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ key: 
                   )}
                 </div>
                 <p className="mt-1.5 flex items-center gap-1 text-[11px] text-muted-foreground">
-                  <Calendar size={11} /> Customer since {stats.first.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+                  <Calendar size={11} /> Customer since {formatNepalDate(stats.first, undefined, { day: "numeric", month: "short", year: "numeric" })}
                 </p>
               </div>
             </div>
@@ -358,7 +359,7 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ key: 
               { label: "Orders", value: String(stats.orders), note: [`${stats.website} from the website`, stats.exchanges ? `${stats.exchanges} exchange${stats.exchanges === 1 ? "" : "s"} not counted` : ""].filter(Boolean).join(" · ") },
               { label: "Spent", value: formatNPR(stats.spent), note: "Cancelled left out" },
               { label: "Average order", value: formatNPR(Math.round(stats.average)), note: "Per order" },
-              { label: "Last order", value: timeAgo(stats.last), note: stats.last.toLocaleDateString() },
+              { label: "Last order", value: timeAgo(stats.last), note: formatNepalDate(stats.last) },
               { label: "Returns", value: String(stats.returns), note: stats.returns ? "Returned or on the way" : "None", warn: stats.returns > 0 },
               { label: "Unpaid", value: formatNPR(stats.unpaid), note: stats.unpaid ? "Delivered, not marked paid" : "All settled", warn: stats.unpaid > 0 },
             ].map(stat => (
@@ -473,7 +474,8 @@ function OrderCard({ sale, related, onLabel, onReceipt, onSaved }: {
   const held = useMemo(() => unitsInOpenExchanges(related, sale.id), [related, sale.id]);
   const heldUnits = [...held.values()].reduce((n, q) => n + q, 0);
   const returnedUnits = sale.items.reduce((n, i) => n + (i.returnedQty ?? 0), 0);
-  const canReturn = sale.deliveryStatus !== "CANCELLED" && returnedUnits + heldUnits < units;
+  // A cancelled order's items go back on the shelf the same way (it stays Cancelled).
+  const canReturn = returnedUnits + heldUnits < units;
   // An exchange sends a replacement (another size, say) as a new order linked to this one.
   const canExchange = sale.deliveryStatus !== "CANCELLED" && !isPR(sale) && sale.items.some(item => exchangeableUnits(item, held) > 0);
   const [courierOpen, setCourierOpen] = useState(false);
@@ -617,7 +619,7 @@ function OrderCard({ sale, related, onLabel, onReceipt, onSaved }: {
               )}
             </p>
             <p className="mt-0.5 text-[11px] text-muted-foreground">
-              {new Date(sale.createdAt).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}
+              {formatNepal(sale.createdAt, undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}
               {" · "}{units} item{units === 1 ? "" : "s"} · {sale.warehouse.name}
             </p>
           </div>
@@ -657,9 +659,9 @@ function OrderCard({ sale, related, onLabel, onReceipt, onSaved }: {
               onClick={() => setReturning(true)}
               disabled={editing}
               className="inline-flex h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-xs font-semibold hover:bg-muted disabled:opacity-50"
-              title="Customer sent items back: put them back in stock"
+              title={sale.deliveryStatus === "CANCELLED" ? "Order cancelled: put its items back in stock" : "Customer sent items back: put them back in stock"}
             >
-              <RotateCcw size={12} /> Return
+              <RotateCcw size={12} /> {sale.deliveryStatus === "CANCELLED" ? "Restock" : "Return"}
             </button>
           )}
           {canExchange && !editing && (

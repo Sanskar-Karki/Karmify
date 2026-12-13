@@ -7,6 +7,7 @@ import { trackOrder } from "@/lib/upaya";
 import { logActivity, notify } from "@/lib/actions/helpers";
 import { exchangeOf } from "@/lib/exchange";
 import { receiveExchangeItems } from "@/lib/exchangeReceive";
+import { openExchangeUnits, returnOrderLines } from "@/lib/stockOut";
 
 // Only one store may use the Upaya account, because anyone who signs up to
 // Karmify gets a store of their own. With no store named, nobody can ship.
@@ -56,7 +57,8 @@ export async function saveLatestComment(sale: Shipment, trackingCode: string, la
 /**
  * Saves a status read from Upaya, applying the app's rule that COD orders are
  * paid exactly when delivered. Finished shipments are never reopened, which
- * also makes a slow, out-of-date read harmless. Returns whether anything changed.
+ * also makes a slow, out-of-date read harmless. A parcel returned to us puts its
+ * items back in stock. Returns whether anything changed.
  */
 export async function applyCourierStatus(sale: Shipment, trackingCode: string, status: string) {
   const delivery = deliveryStatusFor(status);
@@ -79,10 +81,59 @@ export async function applyCourierStatus(sale: Shipment, trackingCode: string, s
       ...(paymentStatus && { paymentStatus }),
     },
   });
-  if (count > 0 && swap && !swap.receivedAt && delivery === DeliveryStatus.RETURNED && sale.storeId) {
-    await receiveReturnedExchange(sale.storeId, sale.id);
+  // "Returned to vendor" is final, so this runs once per parcel: the update above
+  // only goes through while the shipment is still open.
+  if (count > 0 && delivery === DeliveryStatus.RETURNED && sale.storeId) {
+    if (!swap) await restockReturnedOrder(sale.storeId, sale.id);
+    else if (!swap.receivedAt) await receiveReturnedExchange(sale.storeId, sale.id);
   }
   return count > 0 && sale.courierStatus !== status;
+}
+
+export const ORDER_BACK_NOTIFICATION = "Returned order back in stock";
+
+/**
+ * Upaya returned an ordinary order's parcel to us: whatever of it is still out
+ * goes back into stock, to its exact size/colour, as if staff had used Return.
+ * Units already returned by hand, or coming back in an open exchange, are left
+ * alone, and nothing goes back that the order never took. If it can't be done,
+ * staff are told to do it by hand.
+ */
+async function restockReturnedOrder(storeId: string, saleId: string) {
+  try {
+    const result = await db.$transaction(async (tx) => {
+      const sale = await tx.sale.findFirst({
+        where: { id: saleId, storeId },
+        select: {
+          id: true, invoiceNumber: true, warehouseId: true,
+          items: { select: { id: true, productId: true, variantId: true, quantity: true, returnedQty: true, variant: true, product: { select: { name: true } } } },
+        },
+      });
+      if (!sale) return null;
+      const held = await openExchangeUnits(tx, storeId, sale.id);
+      const lines = sale.items
+        .map(item => ({ itemId: item.id, quantity: Math.max(0, item.quantity - item.returnedQty - (held.get(item.id) ?? 0)) }))
+        .filter(line => line.quantity > 0);
+      if (lines.length === 0) return null; // all back already
+      const back = await returnOrderLines(tx, {
+        storeId,
+        userId: null,
+        sale,
+        lines,
+        notes: `Returned from order ${sale.invoiceNumber} (Upaya returned the parcel)`,
+        held,
+      });
+      return { invoiceNumber: sale.invoiceNumber, ...back };
+    }, { timeout: 20_000, maxWait: 10_000 });
+    if (!result) return;
+    const what = result.parts.join(", ");
+    await logActivity({ storeId }, "Order Returned", `Upaya returned ${result.invoiceNumber}; back in stock: ${what}.`.slice(0, 1000));
+    await notify(storeId, ORDER_BACK_NOTIFICATION, `Upaya returned ${result.invoiceNumber}. Put back in stock: ${what}. Check the parcel matches.`.slice(0, 1000), "info");
+  } catch (err) {
+    console.error("[courier] could not restock returned order", saleId, err);
+    const sale = await db.sale.findUnique({ where: { id: saleId }, select: { invoiceNumber: true } }).catch(() => null);
+    await notify(storeId, "Returned order: put items back", `Upaya returned ${sale?.invoiceNumber ?? "an order"}, but its items couldn't be put back in stock automatically. Open the order and use Return to put them back.`, "warning");
+  }
 }
 
 export const EXCHANGE_BACK_NOTIFICATION = "Exchange items back in stock";

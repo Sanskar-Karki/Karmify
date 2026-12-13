@@ -9,6 +9,7 @@ import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { mutate } from "@/lib/mutate";
 import { cn, formatNPR } from "@/lib/utils";
 import type { ActionResult } from "@/lib/types";
+import { formatNepalDate } from "@/lib/nepalTime";
 
 type DeletedList = Awaited<ReturnType<typeof listDeletedSales>> extends ActionResult<infer T> ? T : never;
 type Deleted = DeletedList extends (infer R)[] ? R : never;
@@ -92,7 +93,7 @@ export function RecentlyDeletedDialog({ open, onClose, onRestored }: { open: boo
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {formatNPR(row.totalAmount)} · {row.itemCount} item{row.itemCount === 1 ? "" : "s"}
-                    {row.orderedAt && ` · ordered ${new Date(row.orderedAt).toLocaleDateString()}`}
+                    {row.orderedAt && ` · ordered ${formatNepalDate(row.orderedAt)}`}
                   </p>
                   <p className="truncate text-xs text-muted-foreground" title={row.items.map(i => `${i.quantity}× ${i.name}${i.variant ? ` (${i.variant})` : ""}`).join(", ")}>
                     {row.items.map(i => `${i.quantity}× ${i.name}${i.variant ? ` (${i.variant})` : ""}`).join(", ")}

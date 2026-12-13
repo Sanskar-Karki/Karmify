@@ -1056,14 +1056,15 @@ export async function returnSaleItems(saleId: string, lines: { itemId: string; q
         },
       });
       if (!sale) throw new UserError("That order no longer exists. Refresh the page and try again.");
-      if (sale.deliveryStatus === DeliveryStatus.CANCELLED) throw new UserError("This order was cancelled, so there is nothing to return.");
+      // A cancelled order's items go back on the shelf the same way; it stays Cancelled.
+      const cancelled = sale.deliveryStatus === DeliveryStatus.CANCELLED;
 
       const { units, restocked, parts } = await returnOrderLines(tx, {
         storeId,
         userId: tenant.userId,
         sale,
         lines: wanted,
-        notes: `Returned from order ${sale.invoiceNumber}`,
+        notes: cancelled ? `Put back from cancelled order ${sale.invoiceNumber}` : `Returned from order ${sale.invoiceNumber}`,
         held: await openExchangeUnits(tx, storeId, sale.id),
       });
 
@@ -1071,7 +1072,7 @@ export async function returnSaleItems(saleId: string, lines: { itemId: string; q
         const now = i.returnedQty + (wanted.find(l => l.itemId === i.id)?.quantity ?? 0);
         return now >= i.quantity;
       });
-      const markReturned = allBack || options.markReturned === true;
+      const markReturned = !cancelled && (allBack || options.markReturned === true);
       if (markReturned && sale.deliveryStatus !== DeliveryStatus.RETURNED) {
         // Same rule as changing the status by hand: cash on delivery is only collected on a delivered order.
         await tx.sale.update({
@@ -1079,10 +1080,14 @@ export async function returnSaleItems(saleId: string, lines: { itemId: string; q
           data: { deliveryStatus: DeliveryStatus.RETURNED, ...(sale.paymentMethod === PaymentMethod.COD && { paymentStatus: PaymentStatus.UNPAID }) },
         });
       }
-      return { invoiceNumber: sale.invoiceNumber, units, restocked, parts, markedReturned: markReturned };
+      return { invoiceNumber: sale.invoiceNumber, units, restocked, parts, markedReturned: markReturned, cancelled };
     }, { timeout: 20_000, maxWait: 10_000 });
 
-    await logActivity(tenant, "Order Returned", `Return on ${result.invoiceNumber}: ${result.parts.join(", ")}.`.slice(0, 1000));
+    await logActivity(
+      tenant,
+      result.cancelled ? "Cancelled Order Restocked" : "Order Returned",
+      `${result.cancelled ? "Put back from cancelled order" : "Return on"} ${result.invoiceNumber}: ${result.parts.join(", ")}.`.slice(0, 1000),
+    );
     revalidatePath("/customers");
     revalidatePath("/inventory");
     revalidatePath("/products");

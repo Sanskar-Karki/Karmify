@@ -24,9 +24,10 @@ import { useCourierAutoRefresh } from "@/lib/useCourierAutoRefresh";
 import { useResources } from "@/lib/useResources";
 import { useUrlState } from "@/lib/useUrlState";
 import { useOwnerUnlocked } from "@/lib/ownerLock";
-import { DateRangeCalendar, fromDateKey, shortDay } from "@/components/shared/DateRangeCalendar";
+import { DateRangeCalendar, shortDay } from "@/components/shared/DateRangeCalendar";
 import { cn, formatNPR } from "@/lib/utils";
 import type { Sale } from "@/lib/types";
+import { formatNepal, formatNepalDate, nepalDayStart, nepalStartOfDay } from "@/lib/nepalTime";
 
 // Upaya follow-up: only the orders booked with Upaya, counted the way Upaya's own
 // dashboard counts them, so staff can open "Failed pickup" or "Hold" and call
@@ -101,7 +102,7 @@ const SORTS = [
 const DAY = 86_400_000;
 const bookedAt = (sale: Sale) => new Date(sale.courierBookedAt ?? sale.createdAt);
 const daysSince = (d: Date) => Math.floor((Date.now() - d.getTime()) / DAY);
-const shortDate = (d: Date) => d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+const shortDate = (d: Date) => formatNepalDate(d, undefined, { day: "numeric", month: "short" });
 
 /** Still moving and booked this many days ago: worth a call. */
 const LATE_DAYS = 3;
@@ -112,13 +113,12 @@ type CustomRange = { from: string; to: string };
 /** The days a date filter covers, as [start, end). "all" covers everything. */
 function dateRange(filter: string, custom: CustomRange | null): [Date, Date] | null {
   if (filter === "all") return null;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const dayAfter = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
-  if (filter === "custom") return custom ? [fromDateKey(custom.from), dayAfter(fromDateKey(custom.to))] : null;
-  if (filter === "yesterday") return [new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1), today];
+  // Nepal days, whatever the device's clock is set to.
+  const day = (offset: number) => nepalStartOfDay(new Date(), offset);
+  if (filter === "custom") return custom ? [nepalDayStart(custom.from), nepalStartOfDay(nepalDayStart(custom.to), 1)] : null;
+  if (filter === "yesterday") return [day(-1), day(0)];
   const days = filter === "today" ? 1 : Number(filter);
-  return [new Date(today.getFullYear(), today.getMonth(), today.getDate() - (days - 1)), dayAfter(today)];
+  return [day(-(days - 1)), day(1)];
 }
 
 /**
@@ -628,7 +628,7 @@ function TableRow({ n, sale, at, bucket, onTrack }: RowProps) {
       <td className="px-3 py-3">
         <TrackButton sale={sale} onTrack={onTrack} />
       </td>
-      <td className="py-3 pl-3 pr-4" title={at.toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}>
+      <td className="py-3 pl-3 pr-4" title={formatNepal(at, undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}>
         <p className={cn("text-xs", tone)}>{text}</p>
         <p className="text-[10px] text-muted-foreground">{shortDate(at)}</p>
       </td>
@@ -686,7 +686,7 @@ function LatestComment({ sale, onTrack, className }: Pick<RowProps, "sale" | "on
     >
       <span className={cn("flex items-center gap-1 text-[10px] font-bold", ours ? "text-primary dark:text-red-400" : "text-muted-foreground")}>
         <MessageSquare size={10} aria-hidden /> {by}
-        {at && <time dateTime={at} title={new Date(at).toLocaleString()} className="ml-auto font-medium tabular-nums">{commentTimeLabel(at)}</time>}
+        {at && <time dateTime={at} title={formatNepal(at)} className="ml-auto font-medium tabular-nums">{commentTimeLabel(at)}</time>}
       </span>
       <span className="line-clamp-2 break-words text-xs text-foreground">{comment}</span>
     </button>

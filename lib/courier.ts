@@ -1,5 +1,6 @@
 import { normalizePhone } from "@/lib/customerIdentity";
 import { codToCollect, deliveryAddress } from "@/lib/orders";
+import { formatNepalDate, formatNepalTime, nepalDaysAgo } from "@/lib/nepalTime";
 
 // Rules for the Upaya courier that both the order dialog and the server need.
 
@@ -194,12 +195,11 @@ export function commentTimeLabel(iso: string | null | undefined): string | null 
   if (!iso) return null;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const diff = Math.round((day(new Date()) - day(d)) / 86_400_000);
+  const time = formatNepalTime(d, "en-US", { hour: "numeric", minute: "2-digit" });
+  const diff = nepalDaysAgo(d);
   if (diff === 0) return time;
   if (diff === 1) return `Yesterday ${time}`;
-  return `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}, ${time}`;
+  return `${formatNepalDate(d, "en-GB", { day: "numeric", month: "short" })}, ${time}`;
 }
 
 /** When the order's latest comment was made, if Karmify knows. */

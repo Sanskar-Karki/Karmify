@@ -3,6 +3,7 @@ import { downloadCsv } from "@/lib/csv";
 import { exchangeOf } from "@/lib/exchange";
 import { DELIVERY_STATUSES, itemName } from "@/lib/orders";
 import type { Sale } from "@/lib/types";
+import { formatNepal } from "@/lib/nepalTime";
 
 /** Downloads orders as a CSV that opens in Excel or Google Sheets (Settings → Backup). */
 export function exportOrdersCsv(sales: Sale[], filename: string) {
@@ -12,7 +13,7 @@ export function exportOrdersCsv(sales: Sale[], filename: string) {
     sales.map(s => {
       const swap = exchangeOf(s);
       return [
-        new Date(s.createdAt).toLocaleString(),
+        formatNepal(s.createdAt),
         s.invoiceNumber,
         swap ? `${s.source} · exchange for ${swap.ofInvoice}` : s.source,
         s.customer?.code,

@@ -1,4 +1,5 @@
 import type { SaleInput } from "@/lib/actions/sales";
+import { nepalDayKey } from "@/lib/nepalTime";
 
 // Future orders come in two kinds (the actions are in lib/actions/futureOrders.ts):
 //   restock    Not all in stock yet: any size or colour. Whatever is on the shelf when
@@ -62,7 +63,7 @@ const DAY_MS = 86_400_000;
 const atUtcMidnight = (ymd: string) => Date.parse(`${ymd}T00:00:00Z`);
 
 /** Today in Nepal, as YYYY-MM-DD. */
-export const nepalToday = (now = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kathmandu" }).format(now);
+export const nepalToday = (now = new Date()) => nepalDayKey(now);
 
 /** A real calendar date written as YYYY-MM-DD (so not 2026-02-30). */
 export const isYmd = (value: unknown): value is string =>

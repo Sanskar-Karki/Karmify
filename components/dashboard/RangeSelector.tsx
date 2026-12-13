@@ -6,6 +6,7 @@ import React, { useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Popover } from "@/components/shared/Popover";
+import { formatNepalDate, nepalParts, nepalStartOfDay, nepalStartOfMonth, nepalStartOfPickedDay } from "@/lib/nepalTime";
 
 export type RangeKey = "today" | "week" | "month" | "year" | "custom";
 
@@ -23,34 +24,34 @@ function parseDateKey(key: string) {
 
 const shortDate = (key: string) => parseDateKey(key).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
+/**
+ * The chart's bars as [start, end) instants, cut at Nepal midnights and month
+ * starts. customStart and customEnd are days picked on the calendar.
+ */
 export function buildBuckets(range: RangeKey, customStart?: Date, customEnd?: Date) {
   const now = new Date();
+  const day = (offset: number) => nepalStartOfDay(now, offset);
   if (range === "today") {
-    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
-    return [{ label: "Today", start, end }];
+    return [{ label: "Today", start: day(0), end: day(1) }];
   }
   if (range === "week") {
     return Array.from({ length: 7 }).map((_, i) => {
-      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (6 - i));
-      const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
-      return { label: start.toLocaleDateString("en-US", { weekday: "short" }), start, end };
+      const start = day(i - 6);
+      return { label: formatNepalDate(start, "en-US", { weekday: "short" }), start, end: day(i - 5) };
     });
   }
   if (range === "month") {
     return Array.from({ length: 30 }).map((_, i) => {
-      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (29 - i));
-      const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
-      return { label: start.toLocaleDateString("en-US", { day: "2-digit", month: "short" }), start, end };
+      const start = day(i - 29);
+      return { label: formatNepalDate(start, "en-US", { day: "2-digit", month: "short" }), start, end: day(i - 28) };
     });
   }
   if (range === "custom" && customStart && customEnd) {
-    return [{ label: "Custom", start: customStart, end: new Date(customEnd.getFullYear(), customEnd.getMonth(), customEnd.getDate() + 1) }];
+    return [{ label: "Custom", start: nepalStartOfPickedDay(customStart), end: nepalStartOfDay(nepalStartOfPickedDay(customEnd), 1) }];
   }
   return Array.from({ length: 12 }).map((_, i) => {
-    const start = new Date(now.getFullYear(), now.getMonth() - (11 - i), 1);
-    const end = new Date(start.getFullYear(), start.getMonth() + 1, 1);
-    return { label: start.toLocaleDateString("en-US", { month: "short" }), start, end };
+    const start = nepalStartOfMonth(now, i - 11);
+    return { label: formatNepalDate(start, "en-US", { month: "short" }), start, end: nepalStartOfMonth(now, i - 10) };
   });
 }
 
@@ -58,8 +59,8 @@ export function RangeSelector({ value, onChange, showCustom = false, onCustomCha
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
   const [showPicker, setShowPicker] = useState(false);
-  const [displayMonth, setDisplayMonth] = useState(new Date().getMonth());
-  const [displayYear, setDisplayYear] = useState(new Date().getFullYear());
+  const [displayMonth, setDisplayMonth] = useState(() => nepalParts().month);
+  const [displayYear, setDisplayYear] = useState(() => nepalParts().year);
   const customButtonRef = useRef<HTMLButtonElement>(null);
 
   const handleDateSelect = (dateStr: string) => {
@@ -95,9 +96,9 @@ export function RangeSelector({ value, onChange, showCustom = false, onCustomCha
       onCustomChange(parseDateKey(customStart), parseDateKey(customEnd));
     }
     setShowPicker(false);
-    const now = new Date();
-    setDisplayMonth(now.getMonth());
-    setDisplayYear(now.getFullYear());
+    const now = nepalParts();
+    setDisplayMonth(now.month);
+    setDisplayYear(now.year);
   };
 
   const generateCalendarDays = () => {

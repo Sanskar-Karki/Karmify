@@ -17,6 +17,7 @@ import { resources } from "@/lib/resources";
 import { useResources } from "@/lib/useResources";
 import type { Note } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { formatNepal } from "@/lib/nepalTime";
 
 // What's typed in the quick box is kept on this phone until it's saved, so a
 // failed save (no connection) or a reload never loses a jotted-down order.
@@ -484,7 +485,7 @@ function NoteEditor({ note, onClose, onSaved, onDelete }: {
     }
   }
 
-  const written = new Date(note.createdAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  const written = formatNepal(note.createdAt, undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
   const chip = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-50";
 
   return (

@@ -22,6 +22,7 @@ import { useResources } from "@/lib/useResources";
 import { saveStoreProfile, useStoreProfile, type StoreProfile } from "@/lib/storeProfile";
 import { exportOrdersCsv } from "@/lib/orderExport";
 import type { Supplier } from "@/lib/types";
+import { formatNepal, nepalDayKey } from "@/lib/nepalTime";
 
 const TABS = [
   { key: "store", label: "Store Identity", icon: Store },
@@ -306,7 +307,7 @@ export default function SettingsPage() {
 }
 
 /** A day in Nepal as YYYY-MM-DD, the form a date input uses. */
-const nepalDay = (date: Date | string) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kathmandu" }).format(new Date(date));
+const nepalDay = (date: Date | string) => nepalDayKey(date);
 
 /** Downloads the orders placed between two days (Nepal time) as a CSV for Excel or Google Sheets. */
 function ExportOrdersCard() {
@@ -434,7 +435,7 @@ function BackupTab() {
                 <>
                   <dd className={cn("mt-1 flex items-center gap-1.5 text-sm font-bold", status.last.ok ? "text-foreground" : "text-red-600 dark:text-red-400")}>
                     {status.last.ok ? <CheckCircle2 size={14} className="text-emerald-500" /> : <XCircle size={14} />}
-                    {new Date(status.last.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
+                    {formatNepal(status.last.at, undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
                   </dd>
                   <dd className="mt-0.5 text-[11px] text-muted-foreground break-words">{status.last.details}</dd>
                 </>

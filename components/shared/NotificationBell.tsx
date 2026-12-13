@@ -16,6 +16,7 @@ import { WEBSITE_ORDER_NOTIFICATION } from "@/lib/orders";
 import {
   dayLabel, NOTIFICATION_CATEGORIES, notificationCategory, notificationLink, timeAgo, type NotificationCategory,
 } from "@/lib/notifications";
+import { formatNepal } from "@/lib/nepalTime";
 
 const LONG_MESSAGE = 140;
 
@@ -293,7 +294,7 @@ export function NotificationBell() {
                             </p>
                             <time
                               dateTime={new Date(n.createdAt).toISOString()}
-                              title={new Date(n.createdAt).toLocaleString()}
+                              title={formatNepal(n.createdAt)}
                               className="shrink-0 text-[11px] text-muted-foreground"
                             >
                               {timeAgo(n.createdAt)}

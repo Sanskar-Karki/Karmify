@@ -21,6 +21,7 @@ import { resources } from "@/lib/resources";
 import { mutate } from "@/lib/mutate";
 import { PAYMENT_STYLES } from "@/lib/orders";
 import { useUrlState } from "@/lib/useUrlState";
+import { formatNepalDate } from "@/lib/nepalTime";
 
 type PurchaseItem = { productId: string; quantity: number; unitCost: number };
 
@@ -202,7 +203,7 @@ export default function PurchasesPage() {
                       <span className={cn("text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full", STATUS_STYLES[po.status])}>{po.status}</span>
                       <span className={cn("text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full", PAYMENT_STYLES[po.paymentStatus])}>{po.paymentStatus}</span>
                     </div>
-                    <p className="text-[11px] text-muted-foreground mt-0.5 truncate">{po.supplier.companyName} · {new Date(po.createdAt).toLocaleDateString()}</p>
+                    <p className="text-[11px] text-muted-foreground mt-0.5 truncate">{po.supplier.companyName} · {formatNepalDate(po.createdAt)}</p>
                   </div>
                 </div>
 

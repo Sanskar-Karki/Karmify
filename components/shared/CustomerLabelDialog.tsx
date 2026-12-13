@@ -10,6 +10,7 @@ import { Barcode } from "@/components/shared/Barcode";
 import { formatNPR } from "@/lib/utils";
 import { codToCollect, deliveryAddress, itemName } from "@/lib/orders";
 import type { StoreProfile } from "@/lib/storeProfile";
+import { formatNepalDate } from "@/lib/nepalTime";
 
 type Paper = "label" | "a4";
 
@@ -114,7 +115,7 @@ function CustomerLabel({ order, store, outlined }: { order: LabelOrder; store: S
         )}
         <div className="flex items-end justify-between gap-2">
           <p className="text-[11pt] font-bold font-mono leading-none">{order.invoiceNumber}</p>
-          <p className="text-[9pt] leading-none shrink-0">{new Date(order.createdAt).toLocaleDateString()}</p>
+          <p className="text-[9pt] leading-none shrink-0">{formatNepalDate(order.createdAt)}</p>
         </div>
       </div>
     </div>

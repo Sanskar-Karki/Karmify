@@ -13,6 +13,7 @@ import { mutate } from "@/lib/mutate";
 import { deliveryAddress } from "@/lib/orders";
 import { cn, formatNPR } from "@/lib/utils";
 import type { ActionResult } from "@/lib/types";
+import { formatNepalDate, formatNepalTime } from "@/lib/nepalTime";
 
 type FutureList = Awaited<ReturnType<typeof listFutureOrders>> extends ActionResult<infer T> ? T : never;
 export type Future = FutureList extends (infer R)[] ? R : never;
@@ -325,8 +326,8 @@ export function FutureOrdersTable({ rows, reload, search, onMoved }: {
               <tr key={row.id} className="align-top">
                 <td className="px-5 py-3.5 text-xs text-muted-foreground font-medium hidden lg:table-cell">{i + 1}</td>
                 <td className="px-5 py-3.5 text-xs text-muted-foreground font-medium whitespace-nowrap hidden lg:table-cell">
-                  {new Date(row.createdAt).toLocaleDateString()}
-                  <span className="block text-[11px] font-normal tabular-nums">{new Date(row.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
+                  {formatNepalDate(row.createdAt)}
+                  <span className="block text-[11px] font-normal tabular-nums">{formatNepalTime(row.createdAt, [], { hour: "numeric", minute: "2-digit" })}</span>
                   <span className="block text-[11px] font-normal">{ago(row.createdAt)}</span>
                 </td>
                 <td className="px-5 py-3.5 text-xs font-semibold">

@@ -4,9 +4,12 @@ import { useState, type RefObject } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Popover } from "@/components/shared/Popover";
 import { cn } from "@/lib/utils";
+import { nepalTodayKey } from "@/lib/nepalTime";
 
-// Days are local "YYYY-MM-DD" keys: going through toISOString() would shift
-// them by Nepal's UTC offset and select the day before.
+// Days are "YYYY-MM-DD" keys built from the grid's y/m/d (going through toISOString()
+// would shift them). They are Nepal days: turn one into an instant with
+// nepalDayStart(), never with fromDateKey(), which is only for drawing the grid.
+
 export const toDateKey = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 export const fromDateKey = (key: string) => {
@@ -36,7 +39,7 @@ export function DateRangeCalendar({
   initialEnd?: string;
   onApply: (start: string, end: string) => void;
 }) {
-  const today = toDateKey(new Date());
+  const today = nepalTodayKey();
   const [start, setStart] = useState(initialStart ?? "");
   const [end, setEnd] = useState(initialEnd ?? "");
   const [hover, setHover] = useState("");
@@ -55,7 +58,7 @@ export function DateRangeCalendar({
     }
   };
   const shift = (by: number) => setMonth(m => new Date(m.getFullYear(), m.getMonth() + by, 1));
-  const atThisMonth = month.getFullYear() === new Date().getFullYear() && month.getMonth() === new Date().getMonth();
+  const atThisMonth = toDateKey(month).slice(0, 7) === today.slice(0, 7);
 
   // Weeks start on Monday.
   const lead = (month.getDay() + 6) % 7;

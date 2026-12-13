@@ -16,6 +16,7 @@ import {
   type CourierArea, type CourierCategory, type CourierComment, type CourierTracking,
 } from "@/lib/courier";
 import type { Sale } from "@/lib/types";
+import { formatNepal } from "@/lib/nepalTime";
 
 const CATEGORY_STORAGE_KEY = "karmify_upaya_category";
 
@@ -357,7 +358,7 @@ function CourierComments({ sale, comments, onSent, focus }: {
                 c.fromUs ? "rounded-br-md bg-primary/10 text-foreground" : "rounded-bl-md border border-border bg-muted/50",
               )}>
                 <p className="text-[11px] font-semibold text-muted-foreground">
-                  {c.fromUs ? "You" : c.by ?? "Rider"}{c.at && <time dateTime={c.at} title={new Date(c.at).toLocaleString()} className="font-normal"> · {commentTimeLabel(c.at)}</time>}
+                  {c.fromUs ? "You" : c.by ?? "Rider"}{c.at && <time dateTime={c.at} title={formatNepal(c.at)} className="font-normal"> · {commentTimeLabel(c.at)}</time>}
                 </p>
                 <p className="whitespace-pre-wrap break-words">{c.text}</p>
               </div>

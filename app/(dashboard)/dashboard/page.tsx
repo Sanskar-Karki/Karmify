@@ -18,7 +18,7 @@ import { Pulse } from "@/components/shared/Pulse";
 import { ActivityRowPlaceholder, ChartPlaceholder, LowStockRowPlaceholder } from "@/components/skeletons/placeholders";
 import { useResources } from "@/lib/useResources";
 import { resources } from "@/lib/resources";
-import { countsAsOrder, countsAsSale, customerKey, DELIVERY_STATUSES, DELIVERY_STYLES, isExchangeOrder, itemName, saleRevenue } from "@/lib/orders";
+import { countsAsOrder, countsAsSale, customerKey, DELIVERY_STATUSES, DELIVERY_STYLES, itemName, saleRevenue } from "@/lib/orders";
 import { COURIER_FINAL_STATUSES, courierCodAmount } from "@/lib/courier";
 import { buildBuckets, RangeSelector, type RangeKey } from "@/components/dashboard/RangeSelector";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
@@ -26,6 +26,7 @@ import { lowStockLines, lowStockName, type LowStockLine } from "@/lib/lowStock";
 import { setLowStockIgnored } from "@/app/actions";
 import { mutate } from "@/lib/mutate";
 import { InstallAppCard } from "@/components/shared/InstallAppCard";
+import { formatNepal, formatNepalDate, nepalDate, nepalParts, nepalStartOfDay, nepalStartOfMonth } from "@/lib/nepalTime";
 
 const RevenueChart = dynamic(() => import("@/components/dashboard/Charts").then(m => m.RevenueChart), {
   ssr: false,
@@ -50,10 +51,8 @@ const RANGE_LABEL: Record<RangeKey, string> = {
 
 const card = "bg-card border border-border/80 rounded-2xl shadow-sm";
 
-function startOfDay(offsetDays = 0) {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + offsetDays);
-}
+/** Midnight in Nepal, `offsetDays` from today, whatever the device's clock is set to. */
+const startOfDay = (offsetDays = 0) => nepalStartOfDay(new Date(), offsetDays);
 
 /** Percent change, or null when there's nothing to compare with. */
 function change(current: number, previous: number) {
@@ -62,7 +61,7 @@ function change(current: number, previous: number) {
 }
 
 function greeting() {
-  const hour = new Date().getHours();
+  const hour = nepalParts().hour;
   return hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 }
 
@@ -134,9 +133,10 @@ export default function Dashboard() {
     const nowMs = new Date().getTime();
     // Yesterday up to the same time of day, so the comparison is fair all day long.
     const yesterdaySameTime = yesterdayStart.getTime() + (nowMs - todayStart.getTime());
-    const monthStart = new Date(todayStart.getFullYear(), todayStart.getMonth(), 1);
-    const lastMonthStart = new Date(todayStart.getFullYear(), todayStart.getMonth() - 1, 1);
-    const lastMonthSameDay = new Date(lastMonthStart.getFullYear(), lastMonthStart.getMonth(), todayStart.getDate() + 1);
+    const monthStart = nepalStartOfMonth(todayStart);
+    const lastMonthStart = nepalStartOfMonth(todayStart, -1);
+    const { year, month, day } = nepalParts(todayStart);
+    const lastMonthSameDay = nepalDate(year, month - 1, day + 1);
 
     let todaySales = 0, todayOrders = 0, todayWebsite = 0, yesterdaySales = 0, yesterdayOrders = 0;
     let monthSales = 0, monthOrders = 0, lastMonthSales = 0;
@@ -145,11 +145,12 @@ export default function Dashboard() {
     for (const sale of sales) {
       const t = new Date(sale.createdAt).getTime();
       const counts = countsAsSale(sale);
-      // An exchange's money counts, but it isn't one more order.
-      const newOrder = !isExchangeOrder(sale);
+      // An exchange's money counts, but it isn't one more order. Cancelled and PR
+      // orders aren't sales, so they're left out of every count, as on the POS.
+      const newOrder = countsAsOrder(sale);
       if (t >= todayStart.getTime()) {
         if (newOrder) todayOrders += 1;
-        if (sale.source === "website") todayWebsite += 1;
+        if (newOrder && sale.source === "website") todayWebsite += 1;
         if (counts) todaySales += saleRevenue(sale);
       } else if (t >= yesterdayStart.getTime() && t < yesterdaySameTime) {
         if (newOrder) yesterdayOrders += 1;
@@ -237,6 +238,7 @@ export default function Dashboard() {
     });
 
     const revenue = counted.reduce((sum, s) => sum + saleRevenue(s), 0);
+    const orders = counted.filter(countsAsOrder).length;
     const pipeline = PIPELINE.map(p => ({ ...p, count: inPeriod.filter(s => s.deliveryStatus === p.key).length }));
 
     const top = new Map<string, { name: string; units: number; revenue: number }>();
@@ -251,14 +253,14 @@ export default function Dashboard() {
     const topProducts = [...top.values()].sort((a, b) => b.units - a.units || b.revenue - a.revenue).slice(0, 5);
 
     return {
-      // Exchanges are in the revenue but not in the order count.
-      chart, revenue, orders: inPeriod.filter(s => !isExchangeOrder(s)).length, average: counted.filter(countsAsOrder).length ? revenue / counted.filter(countsAsOrder).length : 0,
+      // Exchanges are in the revenue but not in the order count, which matches the bars.
+      chart, revenue, orders, average: orders ? revenue / orders : 0,
       pipeline, pipelineTotal: inPeriod.length, topProducts,
     };
   }, [sales, range, customStart, customEnd]);
 
   const recentOrders = sales.slice(0, 6);
-  const todayLabel = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Kathmandu" });
+  const todayLabel = formatNepalDate(new Date(), "en-GB", { weekday: "long", day: "numeric", month: "long" });
 
   const tasks = [
     { label: "Ready to send to Upaya", note: "In process with a hub location", count: attention.readyForUpaya, icon: Truck, href: "/customers?status=IN_PROCESS&source=waiting", tone: "text-primary bg-primary/10" },
@@ -626,7 +628,7 @@ export default function Dashboard() {
                     <span className="shrink-0 text-right">
                       <span className="block text-xs font-bold text-foreground">{formatNPR(sale.totalAmount)}</span>
                       <span className="block text-[10px] text-muted-foreground">
-                        {new Date(sale.createdAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                        {formatNepal(sale.createdAt, "en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
                       </span>
                     </span>
                   </Link>
@@ -655,7 +657,7 @@ export default function Dashboard() {
                     <span className="flex items-baseline justify-between gap-2">
                       <span className="truncate text-xs font-bold text-foreground">{act.action}</span>
                       <span className="shrink-0 text-[10px] text-muted-foreground">
-                        {new Date(act.createdAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                        {formatNepal(act.createdAt, "en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
                       </span>
                     </span>
                     <span className="mt-0.5 line-clamp-2 block text-[11px] text-muted-foreground">{act.details}</span>
