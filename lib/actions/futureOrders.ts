@@ -388,12 +388,21 @@ export async function updateFutureOrder(id: string, edit: FutureOrderEdit) {
       const grand = Math.round((sale.totalAmount + delivery) * 100) / 100;
       if (sale.paymentMethod === "COD") {
         const cod = edit.codAmount ?? sale.codAmount + (delivery - sale.deliveryAmount);
-        if (!Number.isFinite(cod) || cod <= 0) throw new UserError("Enter the amount for the rider to collect (more than 0).");
+        if (!Number.isFinite(cod) || cod < 0) throw new UserError("The amount to collect can't be negative.");
         if (cod > grand + 0.001) throw new UserError(`The amount to collect can't be more than the total, ${formatNPR(grand)}.`);
-        // Anything not collected on delivery was paid up front.
-        advance = Math.round((grand - cod) * 100) / 100;
-        sale.codAmount = Math.round(cod * 100) / 100;
-        sale.partial = advance > 0;
+        if (cod < 0.005) {
+          // Nothing to collect: paid in full, saved the way the POS saves a paid-in-full delivery.
+          sale.paymentMethod = "QR";
+          sale.codAmount = 0;
+          sale.partial = false;
+          advance = 0;
+          changes.push("paid in full");
+        } else {
+          // Anything not collected on delivery was paid up front.
+          advance = Math.round((grand - cod) * 100) / 100;
+          sale.codAmount = Math.round(cod * 100) / 100;
+          sale.partial = advance > 0;
+        }
       }
       if (delivery !== sale.deliveryAmount) changes.push(`delivery charge to ${formatNPR(delivery)}`);
       sale.deliveryAmount = delivery;

@@ -169,7 +169,9 @@ export function FutureOrderEditDialog({ row, onClose, onSaved }: { row: FutureRo
                     className={fieldClass}
                   />
                   <p className="text-[12px] text-muted-foreground">
-                    Total {formatNPR(grand)}{advance > 0.004 ? ` · ${formatNPR(advance)} paid up front` : ""}
+                    {(parseFloat(form.cod) || 0) <= 0
+                      ? `Total ${formatNPR(grand)} · paid in full, so the rider collects nothing`
+                      : `Total ${formatNPR(grand)}${advance > 0.004 ? ` · ${formatNPR(advance)} paid up front` : ""}`}
                   </p>
                 </>
               ) : (
