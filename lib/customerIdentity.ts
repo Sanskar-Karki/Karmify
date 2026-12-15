@@ -83,9 +83,13 @@ export async function findOrCreateCustomerId(
   return created.id;
 }
 
+/** Shortest and longest phone number accepted, in digits (the owner's rule: 7 to 15). */
+export const PHONE_MIN_DIGITS = 7;
+export const PHONE_MAX_DIGITS = 15;
+
 /**
- * Nepal phone numbers: a 10-digit mobile (starting with 9) or a 7-digit
- * landline. Spaces, dashes, Nepali digits and a +977 prefix are fine.
+ * Phone numbers: anything from 7 to 15 digits (a landline, a mobile, a number
+ * from abroad). Spaces, dashes, Nepali digits and a +977 prefix are fine.
  * Returns what's wrong, or null when the number is fine.
  */
 export function phoneProblem(raw: string): string | null {
@@ -94,10 +98,8 @@ export function phoneProblem(raw: string): string | null {
     .replace(/\D/g, "")
     .replace(/^00/, "")
     .replace(/^977(?=\d{10}$)/, "");
-  if (digits.length === 10 && digits.startsWith("9")) return null;
-  if (digits.length === 7) return null;
-  if (digits.length === 10) return "A 10-digit mobile number starts with 9.";
-  return "Phone must be 10 digits (mobile) or 7 digits (landline).";
+  if (digits.length >= PHONE_MIN_DIGITS && digits.length <= PHONE_MAX_DIGITS) return null;
+  return `Phone must be ${PHONE_MIN_DIGITS} to ${PHONE_MAX_DIGITS} digits (it has ${digits.length}).`;
 }
 
 /**

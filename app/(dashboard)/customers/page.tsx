@@ -1,13 +1,13 @@
 "use client";
 
 import { paymentPartsLabel } from "@/lib/payments";
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Search, Users, ChevronRight, Plus, Edit2, X, Calendar, Globe, Trash2,
   ShoppingBag, Wallet, Truck, Tag, Receipt, ClipboardList, ArchiveRestore,
-  CalendarClock, CalendarDays, Hourglass, ArrowLeft, Info,
+  CalendarClock, CalendarDays, Hourglass, ArrowLeft, Info, Eye, EyeOff,
 } from "lucide-react";
 import { RecentlyDeletedDialog } from "@/components/orders/RecentlyDeletedDialog";
 import { FutureOrdersTable, futureCounts, useFutureOrders } from "@/components/orders/FutureOrdersTable";
@@ -54,6 +54,31 @@ import type { Sale } from "@/lib/types";
 import { formatNepalDate, formatNepalTime, nepalDayStart, nepalParts, nepalStartOfDay, nepalStartOfMonth } from "@/lib/nepalTime";
 
 type DeliveryStatus = "IN_PROCESS" | "DELIVERED" | "RETURN_PROCESS" | "RETURNED" | "CANCELLED";
+
+// The owner's eye on the money figures (revenue, Upaya order value and COD), remembered on this device.
+const MONEY_HIDDEN_KEY = "karmify:orders-money-hidden";
+const readMoneyHidden = () => {
+  try {
+    return localStorage.getItem(MONEY_HIDDEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+/** Follows the eye on this page and in other tabs. */
+function subscribeMoneyHidden(onChange: () => void) {
+  window.addEventListener(MONEY_HIDDEN_KEY, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(MONEY_HIDDEN_KEY, onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+function toggleMoneyHidden(hidden: boolean) {
+  try {
+    localStorage.setItem(MONEY_HIDDEN_KEY, hidden ? "0" : "1");
+  } catch { /* storage blocked: nothing to remember it in */ }
+  window.dispatchEvent(new Event(MONEY_HIDDEN_KEY));
+}
 
 const DATE_FILTERS = [
   { value: "all", label: "All Time" },
@@ -459,6 +484,7 @@ export default function CustomersPage() {
   // Sent with Upaya: the same three numbers Analytics shows for these days.
   // The owner unlocked Dashboard & Analytics on this device; elsewhere it's staff.
   const ownerUnlocked = useOwnerUnlocked();
+  const moneyHidden = useSyncExternalStore(subscribeMoneyHidden, readMoneyHidden, () => false);
   const upayaSummary = useMemo(() => (byUpayaSend ? upayaTotals(filtered) : null), [byUpayaSend, filtered]);
   const summary = useMemo(() => ({
     // Real orders only: not cancelled, returned, PR or exchanges (exchanges are in the revenue,
@@ -797,11 +823,24 @@ export default function CustomersPage() {
                   { label: "unpaid", val: summary.unpaid.toLocaleString(), icon: Receipt },
                 ]
             // Money totals are for the owner: staff (Dashboard not unlocked here) see only the counts.
-            ).filter(stat => ownerUnlocked || !("money" in stat)).map(stat => (
+            ).filter(stat => ownerUnlocked || !("money" in stat)).map((stat, i, shown) => (
               <span key={stat.label} className="flex items-center gap-1.5 whitespace-nowrap">
                 <stat.icon size={13} aria-hidden />
-                {(showFuture ? future.rows === null : loading) ? <Pulse className="h-3.5 w-10" /> : <span className="font-bold text-foreground tabular-nums">{stat.val}</span>}
+                {(showFuture ? future.rows === null : loading) ? <Pulse className="h-3.5 w-10" /> : <span className="font-bold text-foreground tabular-nums">{"money" in stat && moneyHidden ? "Rs ••••••" : stat.val}</span>}
                 {stat.label}
+                {/* One eye, after the first money figure, hides or shows them all. */}
+                {"money" in stat && shown.findIndex(s => "money" in s) === i && (
+                  <button
+                    type="button"
+                    onClick={() => toggleMoneyHidden(moneyHidden)}
+                    aria-label={moneyHidden ? "Show revenue" : "Hide revenue"}
+                    aria-pressed={moneyHidden}
+                    title={moneyHidden ? "Show revenue" : "Hide revenue"}
+                    className="-my-1 flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {moneyHidden ? <EyeOff size={13} /> : <Eye size={13} />}
+                  </button>
+                )}
                 {"notCounted" in stat && stat.notCounted && stat.notCounted.length > 0 && !loading && (
                   <NotCountedInfo
                     parts={stat.notCounted}

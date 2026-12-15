@@ -150,6 +150,12 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
   const category = categories.find(c => c.id === product.categoryId)?.name ?? "—";
   const supplier = suppliers.find(s => s.id === product.supplierId)?.companyName ?? "—";
   const movements = history ? history.movements.filter(m => filter === "all" || MOVEMENT[m.type]?.group === filter) : [];
+  // Sold pieces the size/colour grid can't place: no size saved (older orders), or a size/colour since removed.
+  const soldOffGrid = stats
+    ? stats.soldWithoutVariant + Object.entries(stats.soldByVariant)
+        .filter(([variantId]) => !product.variants.some(v => v.id === variantId))
+        .reduce((sum, [, n]) => sum + n, 0)
+    : 0;
 
   return (
     <div className="space-y-5 animate-fade-in">
@@ -279,6 +285,32 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                 </li>
               ))}
             </ul>
+          )}
+
+          {/* For the owner only: shown where Dashboard & Analytics are unlocked on this device. */}
+          {ownerUnlocked && product.variants.length > 0 && (
+            <div className="mt-6 border-t border-border/60 pt-5">
+              <h3 className="text-sm font-bold">Sold by size and colour</h3>
+              <p className="text-[11px] text-muted-foreground">
+                {stats ? `${stats.sold} sold in total` : "Counting…"} · real sales only: no cancelled, PR, exchange or returned orders
+              </p>
+              <div className="mt-3">
+                {stats ? (
+                  <VariantMatrix
+                    kind="sold"
+                    className="w-fit max-w-full"
+                    variants={product.variants.map(v => ({ ...v, quantity: stats.soldByVariant[v.id] ?? 0 }))}
+                  />
+                ) : (
+                  <Pulse className="h-32 w-full" />
+                )}
+              </div>
+              {soldOffGrid > 0 && (
+                <p className="mt-2 text-[11px] text-muted-foreground">
+                  +{soldOffGrid} sold without a size or colour saved (older orders, or a size/colour since removed): counted in the total only.
+                </p>
+              )}
+            </div>
           )}
         </section>
 

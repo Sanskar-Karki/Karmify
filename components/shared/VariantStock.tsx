@@ -172,6 +172,13 @@ function tone(quantity: number) {
   return "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400";
 }
 
+/** Sold counts: none sold is grey, the rest blue (the colour of sales in the stock history), darker for the best sellers. */
+function soldTone(quantity: number, most: number) {
+  if (quantity <= 0) return "bg-muted text-muted-foreground";
+  if (most > 0 && quantity >= most * 0.6) return "bg-blue-600 text-white dark:bg-blue-500";
+  return "bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300";
+}
+
 function LegendDot({ className, label }: { className: string; label: string }) {
   return (
     <span className="inline-flex items-center gap-1.5">
@@ -187,8 +194,11 @@ export function VariantMatrix({
   onEdit,
   edit,
   className,
+  kind = "stock",
 }: {
+  /** In "sold" mode, `quantity` is pieces sold and cells aren't coloured by stock level. */
   variants: VariantStockRow[];
+  kind?: "stock" | "sold";
   onEdit?: () => void;
   /** Editing in place: each cell becomes a number box. `values` holds what was typed, by stock row id. */
   edit?: { values: Record<string, string>; onChange: (variantId: string, value: string) => void };
@@ -214,6 +224,8 @@ export function VariantMatrix({
   const columnSum = (size: string) => grid.colours.reduce((sum, c) => sum + (at(c.key, size) ?? 0), 0);
   const total = [...grid.cells.values()].reduce((sum, q) => sum + q, 0);
   const gaps = grid.cells.size < grid.sizes.length * grid.colours.length;
+  const sold = kind === "sold";
+  const most = Math.max(0, ...grid.cells.values());
 
   const sizeHeading = (s: Axis[number]) => (s.key ? s.label : hasSizes ? "One size" : "Units");
   const colourHeading = (c: Axis[number]) => (c.key ? c.label : hasColours ? "No colour" : "Units");
@@ -252,7 +264,7 @@ export function VariantMatrix({
                   const name = optionName(s, c);
                   return (
                     <td key={s.key} className="p-0 text-center">
-                      {quantity !== undefined && edit ? (
+                      {quantity !== undefined && edit && !sold ? (
                         <input
                           type="number"
                           inputMode="numeric"
@@ -273,8 +285,8 @@ export function VariantMatrix({
                         </span>
                       ) : (
                         <span
-                          title={quantity <= 0 ? `${name}: sold out` : `${name}: ${quantity} left`}
-                          className={cn("inline-flex h-7 min-w-11 items-center justify-center rounded-lg px-2 font-bold tabular-nums", tone(quantity))}
+                          title={sold ? `${name}: ${quantity} sold` : quantity <= 0 ? `${name}: sold out` : `${name}: ${quantity} left`}
+                          className={cn("inline-flex h-7 min-w-11 items-center justify-center rounded-lg px-2 font-bold tabular-nums", sold ? soldTone(quantity, most) : tone(quantity))}
                         >
                           {quantity}
                         </span>
@@ -300,11 +312,21 @@ export function VariantMatrix({
         </table>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/50 pt-3 text-[12px] text-muted-foreground">
-        <LegendDot className="bg-emerald-500" label="In stock" />
-        <LegendDot className="bg-amber-500" label={`Below ${LOW_VARIANT_STOCK + 1}`} />
-        <LegendDot className="bg-red-500" label="Sold out" />
+        {sold ? (
+          <>
+            <LegendDot className="bg-blue-600" label="Best sellers" />
+            <LegendDot className="bg-blue-200" label="Sold" />
+            <LegendDot className="bg-zinc-300" label="None sold yet" />
+          </>
+        ) : (
+          <>
+            <LegendDot className="bg-emerald-500" label="In stock" />
+            <LegendDot className="bg-amber-500" label={`Below ${LOW_VARIANT_STOCK + 1}`} />
+            <LegendDot className="bg-red-500" label="Sold out" />
+          </>
+        )}
         {gaps && <span><span className="font-bold">–</span> not stocked</span>}
-        {onEdit && !edit && (
+        {onEdit && !edit && !sold && (
           <button
             type="button"
             onClick={onEdit}

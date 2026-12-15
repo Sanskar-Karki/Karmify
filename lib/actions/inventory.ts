@@ -317,7 +317,7 @@ export async function getProductHistory(productId: string) {
       // The lists above show the newest only; the totals below count every order.
       db.saleItem.findMany({
         where: { productId, sale: { storeId } },
-        select: { quantity: true, returnedQty: true, unitPrice: true, sale: { select: { deliveryStatus: true, kind: true, exchange: true } } },
+        select: { quantity: true, returnedQty: true, unitPrice: true, variantId: true, sale: { select: { deliveryStatus: true, kind: true, exchange: true } } },
       }),
       db.stockMovement.aggregate({ where: { storeId, productId, type: "STOCK_IN" }, _sum: { quantity: true } }),
       db.stockMovement.aggregate({ where: { storeId, productId, type: "RETURNED", referenceId: null }, _sum: { quantity: true } }),
@@ -325,6 +325,9 @@ export async function getProductHistory(productId: string) {
     // Sold counts real sales only, as Analytics and Items sold do: not cancelled,
     // PR, exchange (its piece replaces one already sold) or returned orders.
     let sold = 0, revenue = 0, pr = 0, returned = looseReturns._sum.quantity ?? 0;
+    // The same sold pieces by size/colour stock row; ones sold before sizes were tracked have none.
+    const soldByVariant: Record<string, number> = {};
+    let soldWithoutVariant = 0;
     for (const line of allLines) {
       if (line.sale.deliveryStatus === "CANCELLED") continue;
       returned += line.returnedQty;
@@ -332,9 +335,11 @@ export async function getProductHistory(productId: string) {
       else if (isRealOrder(line.sale)) {
         sold += line.quantity;
         revenue += line.quantity * line.unitPrice;
+        if (line.variantId) soldByVariant[line.variantId] = (soldByVariant[line.variantId] ?? 0) + line.quantity;
+        else soldWithoutVariant += line.quantity;
       }
     }
-    const totals = { sold, revenue, pr, returned, restocked: stockIn._sum.quantity ?? 0 };
+    const totals = { sold, revenue, pr, returned, restocked: stockIn._sum.quantity ?? 0, soldByVariant, soldWithoutVariant };
     return { movements, lines, totals };
   });
 }
