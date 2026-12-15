@@ -1,18 +1,19 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowUpToLine, CalendarClock, CalendarDays, Gift, Hourglass, Pencil, Search, Store, Trash2, Truck } from "lucide-react";
+import { ArrowUpToLine, CalendarClock, CalendarDays, ClipboardList, Gift, Hourglass, Pencil, Search, Store, Trash2, Truck } from "lucide-react";
 import { deleteFutureOrder, listFutureOrders, moveFutureOrder } from "@/app/actions";
 import { Button } from "@/components/shared/Button";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Pulse } from "@/components/shared/Pulse";
 import { FutureOrderEditDialog } from "@/components/orders/FutureOrderEditDialog";
+import { PackingListDialog } from "@/components/orders/PackingListDialog";
 import { daysUntil, dueLabel, nepalToday, sendOnLabel } from "@/lib/futureOrders";
 import { mutate } from "@/lib/mutate";
 import { deliveryAddress } from "@/lib/orders";
 import { cn, formatNPR } from "@/lib/utils";
-import type { ActionResult } from "@/lib/types";
+import type { ActionResult, Sale } from "@/lib/types";
 import { formatNepalDate, formatNepalTime } from "@/lib/nepalTime";
 
 type FutureList = Awaited<ReturnType<typeof listFutureOrders>> extends ActionResult<infer T> ? T : never;
@@ -166,6 +167,44 @@ function ItemChips({ row }: { row: Future }) {
   );
 }
 
+/**
+ * A future order in the shape the packing list reads (it isn't an order yet, so no
+ * invoice number: "Future #" and its row number stand in, as in the SN column).
+ */
+export function futureAsPackable(row: Future, sn: number): Sale {
+  const cod = row.mode === "delivery" && row.paymentMethod === "COD";
+  return {
+    id: row.id,
+    invoiceNumber: `Future #${sn}`,
+    customerName: row.customerName,
+    customerPhone: row.customerPhone,
+    customerAltPhone: row.customerAltPhone,
+    customerAddress: row.address,
+    customer: null,
+    notes: null,
+    deliveryVia: row.deliveryVia,
+    courierTrackingCode: null,
+    courierAreaTitle: row.courierArea?.title ?? null,
+    courierLocationId: row.courierArea?.locationId ?? null,
+    deliveryStatus: "IN_PROCESS",
+    paymentMethod: cod ? "COD" : row.paymentMethod,
+    paymentStatus: cod ? "UNPAID" : "PAID",
+    codAmount: row.codAmount,
+    totalAmount: row.totalAmount,
+    source: null,
+    createdAt: row.createdAt,
+    items: row.lines.map((l, i) => ({
+      id: `${row.id}-${i}`,
+      productId: l.productId,
+      quantity: l.quantity,
+      returnedQty: 0,
+      unitPrice: l.unitPrice,
+      variant: l.variantLabel,
+      product: { name: l.name, sku: l.sku },
+    })),
+  } as unknown as Sale;
+}
+
 const moveTitle = (row: Future) =>
   row.lines.some(l => l.gone)
     ? "An item was removed from the catalog"
@@ -201,6 +240,24 @@ export function FutureOrdersTable({ rows, reload, search, onMoved }: {
   const [editing, setEditing] = useState<Future | null>(null);
   const shown = useMemo(() => (rows ? rows.filter(futureMatcher(search)) : []), [rows, search]);
   const today = nepalToday();
+  // Ticked future orders, for the packing list. Only the ones still shown count.
+  const [ticked, setTicked] = useState<Set<string>>(() => new Set());
+  const [packingOpen, setPackingOpen] = useState(false);
+  const tickedShown = shown.filter(r => ticked.has(r.id));
+  const allTicked = shown.length > 0 && tickedShown.length === shown.length;
+  const packable = useMemo(
+    () => shown.map((r, i) => (ticked.has(r.id) ? futureAsPackable(r, i + 1) : null)).filter((s): s is Sale => s !== null),
+    [shown, ticked]
+  );
+  function tick(id: string) {
+    setTicked(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+  const tickAll = () => setTicked(allTicked ? new Set() : new Set(shown.map(r => r.id)));
 
   async function move(row: Future) {
     setBusy(row.id);
@@ -229,8 +286,28 @@ export function FutureOrdersTable({ rows, reload, search, onMoved }: {
 
   return (
     <>
+      {tickedShown.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-primary/5 px-3.5 py-2.5 md:px-5 animate-fade-in">
+          <span className="text-xs font-semibold text-foreground">
+            {tickedShown.length} future order{tickedShown.length === 1 ? "" : "s"} selected
+          </span>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={() => setTicked(new Set())} className="h-9 rounded-lg px-3 text-xs md:h-8">Clear</Button>
+            <Button onClick={() => setPackingOpen(true)} className="h-9 rounded-lg px-3 text-xs md:h-8">
+              <ClipboardList size={14} /> Packing list
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Phones: one card per future order */}
       <div className="md:hidden">
+        {shown.length > 0 && (
+          <label className="flex items-center gap-2.5 border-b border-border/40 px-3.5 py-2.5 text-xs font-semibold text-muted-foreground">
+            <input type="checkbox" checked={allTicked} onChange={tickAll} className="h-5 w-5 rounded border-border accent-primary" />
+            Select all
+          </label>
+        )}
         {rows === null && (
           <div className="divide-y divide-border/40" aria-hidden>
             {Array.from({ length: 3 }, (_, i) => (
@@ -246,9 +323,16 @@ export function FutureOrdersTable({ rows, reload, search, onMoved }: {
           {shown.map(row => {
             const address = row.address ? deliveryAddress(row.address) : "";
             return (
-              <li key={row.id} className="space-y-2 px-3.5 py-3">
+              <li key={row.id} className={cn("space-y-2 px-3.5 py-3", ticked.has(row.id) && "bg-primary/5")}>
                 <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={ticked.has(row.id)}
+                    onChange={() => tick(row.id)}
+                    aria-label={`Select the future order for ${name(row)}`}
+                    className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-border accent-primary"
+                  />
+                  <div className="min-w-0 flex-1">
                     <p className="flex flex-wrap items-center gap-1.5 text-[13px] font-semibold text-foreground">
                       {name(row)} <ModeChip row={row} />
                     </p>
@@ -297,6 +381,16 @@ export function FutureOrdersTable({ rows, reload, search, onMoved }: {
       <table className="hidden w-full text-sm md:table">
         <thead>
           <tr>
+            <th className={cn(stickyTh, "w-10 pl-5 pr-0 py-3")}>
+              <input
+                type="checkbox"
+                checked={allTicked}
+                onChange={tickAll}
+                disabled={shown.length === 0}
+                aria-label="Select all future orders"
+                className="h-4 w-4 cursor-pointer rounded border-border accent-primary"
+              />
+            </th>
             <th className={cn(th, "hidden lg:table-cell w-12")}>SN</th>
             <th className={cn(th, "hidden lg:table-cell")}>Saved</th>
             <th className={th}>Customer</th>
@@ -310,6 +404,7 @@ export function FutureOrdersTable({ rows, reload, search, onMoved }: {
         <tbody className="divide-y divide-border/40">
           {rows === null && Array.from({ length: 4 }, (_, i) => (
             <tr key={i} aria-hidden="true">
+              <td className="pl-5 pr-0 py-3.5"><Pulse className="h-4 w-4" /></td>
               <td className="px-5 py-3.5 hidden lg:table-cell"><Pulse className="h-3 w-4" /></td>
               <td className="px-5 py-3.5 hidden lg:table-cell"><Pulse className="h-3 w-16" /></td>
               <td className="px-5 py-3.5"><Pulse className="h-3 w-24" /></td>
@@ -323,7 +418,16 @@ export function FutureOrdersTable({ rows, reload, search, onMoved }: {
           {shown.map((row, i) => {
             const address = row.address ? deliveryAddress(row.address) : "";
             return (
-              <tr key={row.id} className="align-top">
+              <tr key={row.id} className={cn("align-top", ticked.has(row.id) && "bg-primary/5")}>
+                <td className="pl-5 pr-0 py-3.5">
+                  <input
+                    type="checkbox"
+                    checked={ticked.has(row.id)}
+                    onChange={() => tick(row.id)}
+                    aria-label={`Select the future order for ${name(row)}`}
+                    className="h-4 w-4 cursor-pointer rounded border-border accent-primary"
+                  />
+                </td>
                 <td className="px-5 py-3.5 text-xs text-muted-foreground font-medium hidden lg:table-cell">{i + 1}</td>
                 <td className="px-5 py-3.5 text-xs text-muted-foreground font-medium whitespace-nowrap hidden lg:table-cell">
                   {formatNepalDate(row.createdAt)}
@@ -383,6 +487,10 @@ export function FutureOrdersTable({ rows, reload, search, onMoved }: {
         ) : (
           <EmptyState icon={Search} title="No matching future orders" description="Try another name, phone or item." />
         )
+      )}
+
+      {packingOpen && packable.length > 0 && (
+        <PackingListDialog open={packingOpen} onClose={() => setPackingOpen(false)} orders={packable} />
       )}
 
       {editing && <FutureOrderEditDialog key={editing.id} row={editing} onClose={() => setEditing(null)} onSaved={reload} />}

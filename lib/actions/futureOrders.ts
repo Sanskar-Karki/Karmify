@@ -225,8 +225,9 @@ export async function listFutureOrders() {
     const [stocks, variants, products] = await Promise.all([
       db.stock.findMany({ where: { storeId, warehouseId, productId: { in: productIds } }, select: { productId: true, quantity: true } }),
       variantIds.length ? db.productVariant.findMany({ where: { storeId, id: { in: variantIds } }, select: { id: true, quantity: true } }) : [],
-      db.product.findMany({ where: { storeId, id: { in: productIds } }, select: { id: true } }),
+      db.product.findMany({ where: { storeId, id: { in: productIds } }, select: { id: true, sku: true } }),
     ]);
+    const skuOf = new Map(products.map(p => [p.id, p.sku]));
     const productStock = new Map(stocks.map(s => [s.productId, s.quantity]));
     const variantStock = new Map(variants.map(v => [v.id, v.quantity]));
     const exists = new Set(products.map(p => p.id));
@@ -253,6 +254,8 @@ export async function listFutureOrders() {
         return {
           name: l.name, variantLabel: l.variantLabel, quantity: l.quantity, unitPrice: l.unitPrice,
           inStock: gone ? 0 : inStock, setAside: aside[i], ready: enough, gone,
+          // For the packing list.
+          productId: l.productId, sku: skuOf.get(l.productId) ?? "",
         };
       });
       return {
@@ -273,6 +276,7 @@ export async function listFutureOrders() {
         deliveryAmount: data.mode === "delivery" ? data.sale.deliveryAmount : 0,
         courierArea: data.sale.courierArea ?? null,
         courierServiceId: data.sale.courierServiceId ?? null,
+        deliveryVia: data.sale.deliveryVia ?? null,
         advance: data.advance,
         paymentMethod: data.sale.paymentMethod,
         createdAt: row.createdAt,
