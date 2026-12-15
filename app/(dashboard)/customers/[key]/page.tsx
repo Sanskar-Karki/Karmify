@@ -5,11 +5,12 @@ import React, { use, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  ArrowLeft, ArrowLeftRight, Calendar, ChevronRight, Copy, Edit2, Globe, Mail, MapPin, Gift, Megaphone, MessageCircle, Phone, Receipt, RotateCcw, Save, Store, Tag, Truck, Users, X, Zap,
+  ArrowLeft, ArrowLeftRight, Calendar, ChevronRight, Copy, Edit2, Globe, Mail, MapPin, Gift, Megaphone, MessageCircle, Phone, Receipt, RotateCcw, Save, Store, Tag, Trash2, Truck, Users, X, Zap,
 } from "lucide-react";
 import { ExchangeBadge, ExchangedNote, ExchangeReturnBox } from "@/components/orders/ExchangeInfo";
 import { exchangeableUnits, exchangeOf, unitsInOpenExchanges } from "@/lib/exchange";
 import { ReturnDialog } from "@/components/orders/ReturnDialog";
+import { DeleteOrdersDialog } from "@/components/orders/DeleteOrdersDialog";
 import { HubEditField, hubChanged, hubOf, serviceOf } from "@/components/orders/HubEditField";
 import { COURIER_FINAL_STATUSES, type CourierArea } from "@/lib/courier";
 import { CourierDialog, CourierTrackingPanel } from "@/components/shared/CourierDialog";
@@ -410,6 +411,11 @@ export default function CustomerDetailPage({ params }: { params: Promise<{ key: 
                 onLabel={() => { setLabelSale(sale); setShowLabel(true); }}
                 onReceipt={() => setReceiptSale(sale)}
                 onSaved={() => refetch({ quiet: true })}
+                onDeleted={async () => {
+                  // Their last order gone: the customer goes too, so back to the list.
+                  if (customer.sales.length <= 1) router.push("/customers");
+                  else await refetch({ quiet: true });
+                }}
               />
             ))
           )}
@@ -442,15 +448,18 @@ function ContactRow({ icon: Icon, label, value, children }: { icon: typeof Phone
 }
 
 /** One order: summary, items, quick status change, and a full edit form. */
-function OrderCard({ sale, related, onLabel, onReceipt, onSaved }: {
+function OrderCard({ sale, related, onLabel, onReceipt, onSaved, onDeleted }: {
   sale: Sale;
   /** The customer's other orders: exchanges of this one are among them. */
   related: Sale[];
   onLabel: () => void;
   onReceipt: () => void;
   onSaved: () => Promise<unknown> | void;
+  /** After this order is deleted. */
+  onDeleted: () => Promise<unknown> | void;
 }) {
   const [editing, setEditing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [changingStatus, setChangingStatus] = useState(false);
   const [form, setForm] = useState(() => formFor(sale));
@@ -695,6 +704,17 @@ function OrderCard({ sale, related, onLabel, onReceipt, onSaved }: {
               <Edit2 size={12} /> Edit
             </button>
           )}
+          {!editing && (
+            <button
+              type="button"
+              onClick={() => setDeleting(true)}
+              className={cn(iconButton, "text-red-600 hover:bg-red-50 hover:border-red-300 dark:text-red-400 dark:hover:bg-red-950/30")}
+              title="Delete this order"
+              aria-label={`Delete order ${sale.invoiceNumber}`}
+            >
+              <Trash2 size={13} />
+            </button>
+          )}
         </div>
       </div>
 
@@ -857,6 +877,7 @@ function OrderCard({ sale, related, onLabel, onReceipt, onSaved }: {
       {courierOpen && (
         <CourierDialog open={courierOpen} onClose={() => setCourierOpen(false)} sale={sale} onChanged={() => void onSaved()} />
       )}
+      <DeleteOrdersDialog open={deleting} onClose={() => setDeleting(false)} orders={[sale]} onDeleted={onDeleted} />
       <ReturnDialog sale={returning ? sale : null} held={held} onClose={() => setReturning(false)} onDone={onSaved} />
       <ItemChangeConfirm
         open={confirmingItems}

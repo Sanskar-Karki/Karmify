@@ -20,12 +20,12 @@ import { HubEditField, hubChanged, hubOf, serviceOf } from "@/components/orders/
 import { VALLEY_LABELS, valleyOf, type CourierArea } from "@/lib/courier";
 import { useValleyLocations } from "@/lib/useValleyLocations";
 import { toast } from "sonner";
-import { updateDeliveryStatuses, updateSaleDetails, deleteSales, bookSaleWithUpaya } from "@/app/actions";
+import { updateDeliveryStatuses, updateSaleDetails, bookSaleWithUpaya } from "@/app/actions";
 import { cn, formatNPR } from "@/lib/utils";
 import { Pulse } from "@/components/shared/Pulse";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Modal } from "@/components/shared/Modal";
-import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { DeleteOrdersDialog } from "@/components/orders/DeleteOrdersDialog";
 import { Button } from "@/components/shared/Button";
 import { Dropdown } from "@/components/shared/Dropdown";
 import { CustomerLabelDialog } from "@/components/shared/CustomerLabelDialog";
@@ -350,7 +350,7 @@ export default function CustomersPage() {
   // The last order ticked or unticked, where a Shift-click range starts.
   const selectAnchor = useRef<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  // The orders shown in the delete confirmation: exactly these are deleted.
+  // The ticked orders, frozen when Delete is pressed (the box may add the customer's other orders).
   const [toDelete, setToDelete] = useState<Sale[]>([]);
   const [bulkUpdating, setBulkUpdating] = useState(false);
   // Orders whose status is being changed from their row's status menu.
@@ -363,8 +363,6 @@ export default function CustomersPage() {
   const [trashOpen, setTrashOpen] = useState(false);
   // Receipts to print: one order's (row button) or the ticked ones (bulk).
   const [receiptSales, setReceiptSales] = useState<Sale[]>([]);
-  // Deleting puts the items back in stock unless unticked (the usual case).
-  const [restock, setRestock] = useState(true);
   // Bulk "Send to Upaya": the ticked orders that can go, and the rest with why not.
   const [upayaBatch, setUpayaBatch] = useState<UpayaBatch | null>(null);
   const [sendingUpaya, setSendingUpaya] = useState(false);
@@ -623,18 +621,11 @@ export default function CustomersPage() {
   }
 
   function askBulkDelete() {
-    setRestock(true);
     setToDelete(selectedVisible);
     setConfirmOpen(true);
   }
 
-  async function handleBulkDelete() {
-    const ids = toDelete.map(s => s.id);
-    const result = await mutate(() => deleteSales(ids, { restock }), {
-      success: data => `Deleted ${data.deleted} order${data.deleted === 1 ? "" : "s"}${data.restocked ? ` and returned ${data.restocked} unit${data.restocked === 1 ? "" : "s"} to stock` : ""}.`,
-    });
-    setConfirmOpen(false);
-    if (!result.ok) return;
+  async function afterBulkDelete() {
     setSelectedIds(new Set());
     await refetch();
   }
@@ -1562,52 +1553,13 @@ export default function CustomersPage() {
         <CustomerLabelDialog open={showLabel} onClose={() => setShowLabel(false)} order={labelSale} store={store} />
       )}
 
-      <ConfirmDialog
+      <DeleteOrdersDialog
         open={confirmOpen}
         onClose={() => setConfirmOpen(false)}
-        onConfirm={handleBulkDelete}
-        title={`Delete ${toDelete.length} order${toDelete.length === 1 ? "" : "s"}?`}
-        description="You can restore them from Recently deleted for 30 days. These are the orders that will be deleted:"
-        confirmLabel={`Delete ${toDelete.length}`}
-        size="lg"
-      >
-        <ul className="mt-3 max-h-[50vh] overflow-y-auto divide-y divide-border rounded-lg border border-border text-sm">
-          {toDelete.map(sale => (
-            <li key={sale.id} className="flex items-start justify-between gap-4 px-3.5 py-2.5">
-              <div className="min-w-0">
-                <p className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="font-mono text-muted-foreground">{sale.invoiceNumber}</span>
-                  <span className="font-semibold text-foreground">{sale.customerName ?? "Walk-in"}</span>
-                </p>
-                <p className="mt-0.5 text-muted-foreground">
-                  {sale.customerPhone ? `${sale.customerPhone} · ` : ""}
-                  {sale.items.reduce((n, i) => n + i.quantity, 0)} item(s) · {formatNepalDate(sale.createdAt)}
-                </p>
-                {sale.courierTrackingCode && sale.courierStatus !== "cancelled" && (
-                  <p className="mt-0.5 font-semibold text-amber-700 dark:text-amber-400">
-                    Already with Upaya ({sale.courierTrackingCode}): deleting here doesn&apos;t cancel the pickup.
-                  </p>
-                )}
-              </div>
-              <div className="flex shrink-0 flex-col items-end gap-1">
-                <span className="font-bold text-foreground">{formatNPR(sale.totalAmount)}</span>
-                <span className={cn("text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded-full whitespace-nowrap", DELIVERY_STYLES[sale.deliveryStatus] ?? DELIVERY_STYLES.IN_PROCESS)}>
-                  {DELIVERY_STATUSES.find(d => d.value === sale.deliveryStatus)?.label ?? "In Process"}
-                </span>
-              </div>
-            </li>
-          ))}
-        </ul>
-        <label className="mt-3 flex items-start gap-2 text-sm text-foreground cursor-pointer">
-          <input
-            type="checkbox"
-            checked={restock}
-            onChange={e => setRestock(e.target.checked)}
-            className="mt-0.5 w-4 h-4 rounded border-border cursor-pointer accent-primary shrink-0"
-          />
-          Add these orders&apos; items back to stock
-        </label>
-      </ConfirmDialog>
+        orders={toDelete}
+        allSales={sales}
+        onDeleted={afterBulkDelete}
+      />
       </div>
 </>
   );
