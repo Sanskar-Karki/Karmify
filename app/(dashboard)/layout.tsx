@@ -122,7 +122,7 @@ export default function DashboardLayout({
 
           {/* Profile, with Settings and the theme in its menu */}
           <span className="flex items-center justify-center w-10 h-10 sm:w-auto sm:h-auto">
-            <UserButton afterSwitchSessionUrl="/dashboard" appearance={{ elements: { userButtonAvatarBox: "w-9 h-9 sm:w-7 sm:h-7" } }}>
+            <UserButton afterSwitchSessionUrl="/sales" appearance={{ elements: { userButtonAvatarBox: "w-9 h-9 sm:w-7 sm:h-7" } }}>
               <UserButton.MenuItems>
                 <UserButton.Link label="Settings" labelIcon={<Settings size={15} />} href="/settings" />
                 <UserButton.Action

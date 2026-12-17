@@ -185,6 +185,177 @@ export async function createFutureOrder(input: { sale: SaleInput; mode: FutureMo
 }
 
 /**
+ * Turns orders already taken (ticked on the Orders page) into future orders, for a
+ * customer who now wants theirs sent later. Each order is removed and saved as a
+ * future order with the same items, customer, money and delivery details, in one
+ * step: its stock goes back on the shelf and is set aside again for the future
+ * order, so the stock count ends up the same. "Move to orders" later makes it a
+ * real order again, with a new invoice number.
+ *
+ * Only orders still in process can move, and not ones booked with Upaya, website
+ * orders (their totals and stock are kept differently), exchanges, or orders with
+ * items returned or exchanged. Those are skipped, each with the reason.
+ * Not kept under "Recently deleted": restoring one there would make the order twice.
+ */
+export async function moveOrdersToFuture(saleIds: string[], options: { kind: FutureKind; sendOn?: string }) {
+  return guarded("Could not move these orders to future orders.", async () => {
+    const kind: FutureKind = options.kind === "scheduled" ? "scheduled" : "restock";
+    const sendOn = kind === "scheduled" ? checkSendOn(options.sendOn) : null;
+    const ids = [...new Set(Array.isArray(saleIds) ? saleIds.filter(id => typeof id === "string") : [])];
+    if (ids.length === 0) throw new UserError("Tick the orders to move first.");
+    if (ids.length > 100) throw new UserError("Move at most 100 orders at a time.");
+
+    const tenant = await requireTenant();
+    const storeId = tenant.storeId;
+    const warehouseId = await getDefaultWarehouseIdFor(storeId);
+
+    const result = await db.$transaction(async (tx) => {
+      const sales = await tx.sale.findMany({
+        where: { id: { in: ids }, storeId },
+        include: { items: { include: { product: { select: { name: true } } } } },
+        orderBy: { createdAt: "asc" },
+      });
+      // Orders another order exchanged items from.
+      const exchanged = new Set<string>();
+      for (const s of sales) {
+        const swaps = await tx.sale.count({ where: { storeId, exchange: { path: ["ofSaleId"], equals: s.id } } });
+        if (swaps > 0) exchanged.add(s.id);
+      }
+
+      const skipped: { invoiceNumber: string; reason: string }[] = [];
+      const moved: { invoiceNumber: string; customerName: string }[] = [];
+      for (const s of sales) {
+        const name = s.customerName?.trim() || "";
+        const reason = s.deliveryStatus !== "IN_PROCESS" ? "not in process"
+          : s.courierTrackingCode && s.courierStatus !== "cancelled" ? "booked with Upaya"
+          : s.source === "website" ? "a website order"
+          : s.exchange !== null ? "an exchange"
+          : exchanged.has(s.id) || s.items.some(i => i.returnedQty > 0) ? "has items returned or exchanged"
+          : s.items.length === 0 ? "has no items"
+          : !name ? "no customer name: add one first"
+          : null;
+        if (reason) {
+          skipped.push({ invoiceNumber: s.invoiceNumber, reason });
+          continue;
+        }
+
+        // The order as the POS would have saved it, so "Move to orders" makes the same order again.
+        const pr = s.kind === "pr";
+        const walkIn = !pr && Boolean(s.deliveryVia); // Yango or Self
+        const mode: FutureMode = pr ? "pr" : walkIn ? "walkin" : "delivery";
+        const partial = s.paymentStatus === "PARTIAL" && s.codAmount > 0;
+        // A delivery with nothing left to collect is a paid one, saved by QR as in the POS.
+        const paymentMethod = mode === "delivery" && s.paymentMethod === "COD" && s.codAmount < 0.005 ? "QR" : s.paymentMethod;
+        const area = s.courierAreaId && s.courierLocationId
+          ? { areaId: s.courierAreaId, locationId: s.courierLocationId, title: s.courierAreaTitle ?? "" }
+          : null;
+        const items = s.items.map(i => ({ productId: i.productId, quantity: i.quantity, unitPrice: i.unitPrice, variantId: i.variantId }));
+        const sale: SaleInput = {
+          customerName: name,
+          customerPhone: s.customerPhone ?? undefined,
+          customerAltPhone: s.customerAltPhone ?? undefined,
+          customerAddress: s.customerAddress ?? undefined,
+          items,
+          discount: s.discount,
+          deliveryAmount: s.deliveryAmount,
+          codAmount: s.codAmount,
+          totalAmount: s.totalAmount,
+          paymentMethod,
+          brand: s.brand === "originals" || s.brand === "decor" ? s.brand : null,
+          walkIn,
+          partial,
+          courierArea: area,
+          courierServiceId: s.courierServiceId,
+          pr,
+          deliveryVia: s.deliveryVia,
+          payments: Array.isArray(s.payments) ? (s.payments as unknown as SaleInput["payments"]) : null,
+          customerId: s.customerId,
+        };
+        const advance = mode === "delivery" && partial
+          ? Math.max(0, Math.round((s.totalAmount + s.deliveryAmount - s.codAmount) * 100) / 100)
+          : 0;
+        const lines: FutureLine[] = s.items.map(i => ({
+          productId: i.productId,
+          variantId: i.variantId,
+          name: i.product.name,
+          variantLabel: i.variant,
+          quantity: i.quantity,
+          unitPrice: i.unitPrice,
+        }));
+
+        // The order's stock back on the shelf, then set aside again for the future order.
+        await putBackStock(tx, {
+          storeId,
+          warehouseId: s.warehouseId,
+          userId: tenant.userId,
+          referenceId: s.id,
+          notes: `Order ${s.invoiceNumber} moved to future orders`,
+          items: items.map(i => ({ productId: i.productId, variantId: i.variantId, quantity: i.quantity })),
+        });
+        await tx.saleItem.deleteMany({ where: { saleId: s.id } });
+        const removed = await tx.sale.deleteMany({ where: { id: s.id, storeId } });
+        if (removed.count === 0) throw new UserError(`${s.invoiceNumber} was changed or deleted meanwhile. Refresh and try again.`);
+
+        const takes = kind === "scheduled" ? lines.map(l => l.quantity) : await shelfTakes(tx, storeId, warehouseId, lines);
+        const tookAny = takes.some(n => n > 0);
+        const data: FutureOrderData = {
+          sale,
+          lines: lines.map((l, i) => ({ ...l, setAside: takes[i] })),
+          mode,
+          advance,
+          kind,
+          sendOn,
+          setAsideFrom: tookAny ? warehouseId : null,
+        };
+        const created = await tx.futureOrder.create({
+          data: {
+            storeId,
+            customerName: name,
+            customerPhone: s.customerPhone?.trim() || null,
+            totalAmount: pr ? 0 : s.totalAmount + (walkIn ? 0 : s.deliveryAmount),
+            data: data as unknown as object,
+            createdBy: tenant.userId,
+          },
+          select: { id: true },
+        });
+        if (tookAny) {
+          await takeStock(tx, {
+            storeId,
+            warehouseId,
+            userId: tenant.userId,
+            referenceId: created.id,
+            notes: sendOn
+              ? `Set aside for ${name}'s future order (was ${s.invoiceNumber}), to send on ${sendOnLabel(sendOn)}`
+              : `Set aside for ${name}'s future order (was ${s.invoiceNumber})`,
+            items: lines.map((l, i) => ({ productId: l.productId, variantId: l.variantId, quantity: takes[i] })).filter(l => l.quantity > 0),
+            nameOf: productId => lines.find(l => l.productId === productId)?.name,
+          });
+        }
+        moved.push({ invoiceNumber: s.invoiceNumber, customerName: name });
+      }
+      const missing = ids.length - sales.length;
+      return { moved, skipped, missing };
+    }, { timeout: 30_000, maxWait: 10_000 });
+
+    if (result.moved.length === 0) {
+      const why = result.skipped.slice(0, 3).map(s => `${s.invoiceNumber} (${s.reason})`).join("; ");
+      throw new UserError(why ? `None of these orders can move to future orders: ${why}.` : "These orders no longer exist. Refresh the page.");
+    }
+    await logActivity(
+      tenant,
+      "Orders Moved to Future",
+      `Moved ${result.moved.length} order(s) to future orders${sendOn ? `, to send on ${sendOnLabel(sendOn)}` : ""}: ${result.moved.map(m => `${m.invoiceNumber} (${m.customerName})`).join(", ")}.`.slice(0, 1000)
+    );
+    revalidatePath("/customers");
+    revalidatePath("/sales");
+    revalidatePath("/dashboard");
+    revalidatePath("/inventory");
+    revalidatePath("/products");
+    return { moved: result.moved.length, skipped: result.skipped, sendOn };
+  });
+}
+
+/**
  * How many of each line the shelf can give right now, in cart order. Lines of one
  * product share its stock (and lines of one size/colour share that), so each line
  * gets what the lines before it left.

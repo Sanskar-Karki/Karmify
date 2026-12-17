@@ -6,6 +6,7 @@
 // Deeper breakdowns live on the Analytics page.
 
 import React, { useMemo, useState } from "react";
+import { useNepalToday } from "@/lib/useNepalToday";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useUser } from "@clerk/nextjs";
@@ -126,6 +127,8 @@ export default function Dashboard() {
   const [range, setRange] = useState<RangeKey>("week");
   const [customStart, setCustomStart] = useState<Date | null>(null);
   const [customEnd, setCustomEnd] = useState<Date | null>(null);
+  // Changes at Nepal midnight, so a dashboard left open overnight moves on to the new day.
+  const nepalDay = useNepalToday();
 
   /* ── Today, yesterday and this month ── */
   const today = useMemo(() => {
@@ -177,7 +180,8 @@ export default function Dashboard() {
       todaySales, todayOrders, todayWebsite, yesterdaySales, yesterdayOrders,
       monthSales, monthOrders, lastMonthSales, codOut, codOutOrders,
     };
-  }, [sales]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- nepalDay: recompute when the Nepal day changes
+  }, [sales, nepalDay]);
 
   /* ── What needs doing ── */
   const attention = useMemo(() => {

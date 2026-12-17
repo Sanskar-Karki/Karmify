@@ -10,6 +10,7 @@ import {
   CalendarClock, CalendarDays, Hourglass, ArrowLeft, Info, Eye, EyeOff,
 } from "lucide-react";
 import { RecentlyDeletedDialog } from "@/components/orders/RecentlyDeletedDialog";
+import { MoveToFutureDialog } from "@/components/orders/MoveToFutureDialog";
 import { FutureOrdersTable, futureCounts, useFutureOrders } from "@/components/orders/FutureOrdersTable";
 import { ExchangeBadge } from "@/components/orders/ExchangeInfo";
 import { awaitingReturn, exchangeOf } from "@/lib/exchange";
@@ -38,10 +39,11 @@ import { useResources } from "@/lib/useResources";
 import { useCourierAutoRefresh } from "@/lib/useCourierAutoRefresh";
 import { resources } from "@/lib/resources";
 import { mutate } from "@/lib/mutate";
-import { isRideApp, isRealOrder, countsAsSale, customerKey, isExchangeOrder, deliveryAddress, DELIVERY_STATUSES, DELIVERY_STYLES, orderRowEdge, sentWithUpaya, SENT_STATUS_BORDER,instantCourierLabel, isPR, itemName, codToCollect, codAmountOf, referralLabel, isFromAd,
+import { isRideApp, SELF_DELIVERY, isRealOrder, countsAsSale, customerKey, isExchangeOrder, deliveryAddress, DELIVERY_STATUSES, DELIVERY_STYLES, orderRowEdge, sentWithUpaya, SENT_STATUS_BORDER,instantCourierLabel, isPR, itemName, codToCollect, codAmountOf, referralLabel, isFromAd,
   saleRevenue,
 } from "@/lib/orders";
 import { useUrlState } from "@/lib/useUrlState";
+import { useNepalToday } from "@/lib/useNepalToday";
 import { useOwnerUnlocked } from "@/lib/ownerLock";
 import { useOrderFilters } from "@/lib/useOrderFilters";
 import { parseCustomerCode } from "@/lib/customerIdentity";
@@ -147,6 +149,7 @@ const SOURCE_FILTERS = [
   { value: "waiting", label: "Waiting to send" },
   { value: "upaya", label: "Sent with Upaya" },
   { value: "instant", label: "Sent with Yango" },
+  { value: "self", label: "Sent with Self" },
   { value: "website", label: "Website" },
   { value: "pos", label: "Shop (POS)" },
   { value: "store", label: "In store" },
@@ -181,6 +184,8 @@ function matchesSource(sale: Sale, source: string) {
     return sale.deliveryStatus === "IN_PROCESS" && upayaSentAt(sale) === null && channelOf(sale) !== "store";
   }
   if (source === "instant") return isRideApp(sale.deliveryVia);
+  // Taken to the customer by our own staff.
+  if (source === "self") return sale.deliveryVia === SELF_DELIVERY;
   if (source === "pr") return sale.kind === "pr";
   if (source === "ad") return isFromAd(sale.referral);
   // Exchange orders, and the ones whose old items haven't been ticked received yet.
@@ -189,17 +194,18 @@ function matchesSource(sale: Sale, source: string) {
   return channelOf(sale) === "store";
 }
 
-type OrderType = "delivery" | "walkin" | "yango";
+type OrderType = "delivery" | "walkin" | "yango" | "self";
 const ORDER_TYPES: { value: OrderType; label: string }[] = [
   { value: "delivery", label: "Delivery" },
   { value: "walkin", label: "Walk-in" },
   { value: "yango", label: "Yango" },
+  { value: "self", label: "Self" },
 ];
 /** What kind of order it is now, read the same way the POS saves it. */
 function orderTypeOf(sale: Sale): OrderType {
   if (sale.deliveryVia === "yango") return "yango";
-  // Our own staff delivering: a delivery, with the money collected at the door.
-  if (sale.deliveryVia === "self") return "delivery";
+  // Our own staff delivering, with the money collected at the door.
+  if (sale.deliveryVia === SELF_DELIVERY) return "self";
   if (sale.source !== "website" && !sale.customerAddress?.trim() && !((sale.deliveryAmount ?? 0) > 0)) return "walkin";
   return "delivery";
 }
@@ -372,6 +378,8 @@ export default function CustomersPage() {
   const [confirmingItems, setConfirmingItems] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  // "Send to future": moves the ticked orders to future orders.
+  const [moveFutureOpen, setMoveFutureOpen] = useState(false);
   // The last order ticked or unticked, where a Shift-click range starts.
   const selectAnchor = useRef<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -400,6 +408,8 @@ export default function CustomersPage() {
   // and PR gifts have their own buttons. All, In Process, Return Process and Cancelled
   // list every kind (see ALL_KINDS_STATUSES), and a search still finds them all.
   const hideSwapsAndPR = sourceFilter === "all" && !search.trim();
+  // Changes at Nepal midnight, so "Today" and the other date filters move on when the page stays open overnight.
+  const nepalDay = useNepalToday();
   // Everything except the status, so each status chip can show its own count. Finished
   // exchanges (handed over or delivered, or their old items brought back: Delivered or
   // Returned) are kept apart for their own "Exchange Returned" button.
@@ -428,7 +438,8 @@ export default function CustomersPage() {
       // Finished PR gifts for the PR button (one being sent or coming back is under that status).
       prOrders: rows.filter(s => isPR(s) && !ALL_KINDS_STATUSES.has(s.deliveryStatus)),
     };
-  }, [sales, search, dateFilter, customStart, customEnd, sourceFilter, areaFilter, valleyLive, paymentFilter, sort, dateOf, hideSwapsAndPR]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- nepalDay: recompute when the Nepal day changes
+  }, [sales, search, dateFilter, customStart, customEnd, sourceFilter, areaFilter, valleyLive, paymentFilter, sort, dateOf, hideSwapsAndPR, nepalDay]);
 
   // Each status button counts the rows it shows (with "All sources", real orders only).
   const statusCounts = useMemo(() => {
@@ -515,7 +526,8 @@ export default function CustomersPage() {
       else c.count += 1;
     }
     return c;
-  }, [sales]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- nepalDay: recompute when the Nepal day changes
+  }, [sales, nepalDay]);
 
   // Scanning a label into the search box opens that customer.
   function onSearchKeyDown(e: React.KeyboardEvent) {
@@ -721,6 +733,11 @@ export default function CustomersPage() {
     if (editType === "delivery" && orderTypeOf(editing) !== "delivery" && !editForm.customerAddress.trim()) {
       toast.error("Enter the delivery address.");
       return;
+    }
+    if (editType === "self" && orderTypeOf(editing) !== "self") {
+      // Our staff need to know where to go and whom to call.
+      if (!editForm.customerPhone.trim()) return void toast.error("Phone number is required for Self delivery.");
+      if (!editForm.customerAddress.trim()) return void toast.error("Delivery address is required for Self delivery.");
     }
     if (itemsChanged && editing.kind !== "pr" && (parseFloat(editDiscount) || 0) > linesGoods(editLines)) {
       toast.error("The discount is more than the items are worth.");
@@ -1066,6 +1083,9 @@ export default function CustomersPage() {
             <Button variant="secondary" onClick={() => setPackingOpen(true)} className="h-10 shrink-0 whitespace-nowrap px-3 text-xs rounded-xl">
               <ClipboardList size={14} /> Packing list
             </Button>
+            <Button variant="secondary" onClick={() => setMoveFutureOpen(true)} className="h-10 shrink-0 whitespace-nowrap px-3 text-xs rounded-xl">
+              <CalendarClock size={14} /> Send to future
+            </Button>
             <Button variant="danger" onClick={askBulkDelete} className="h-10 shrink-0 whitespace-nowrap px-3 text-xs rounded-xl">
               <Trash2 size={14} /> Delete
             </Button>
@@ -1101,6 +1121,9 @@ export default function CustomersPage() {
             </Button>
             <Button variant="secondary" onClick={askBulkUpaya} disabled={sendingUpaya} className="px-3 py-1.5 text-xs rounded-lg">
               <Truck size={13} /> {sendingUpaya ? "Sending…" : "Send to Upaya"}
+            </Button>
+            <Button variant="secondary" onClick={() => setMoveFutureOpen(true)} className="px-3 py-1.5 text-xs rounded-lg">
+              <CalendarClock size={13} /> Send to future
             </Button>
             <Button variant="secondary" onClick={() => setSelectedIds(new Set())} className="px-3 py-1.5 text-xs rounded-lg">Clear</Button>
             <Button variant="danger" onClick={askBulkDelete} className="px-3 py-1.5 text-xs rounded-lg">
@@ -1464,7 +1487,7 @@ export default function CustomersPage() {
           {editing && editing.kind !== "pr" && (
             <div className="space-y-1.5 sm:col-span-2">
               <span className="text-xs font-semibold text-muted-foreground">Order type</span>
-              <div role="radiogroup" aria-label="Order type" className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-muted">
+              <div role="radiogroup" aria-label="Order type" className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-muted">
                 {ORDER_TYPES.map(option => {
                   const locked = option.value !== "delivery" && Boolean(editing.courierTrackingCode);
                   return (
@@ -1475,7 +1498,16 @@ export default function CustomersPage() {
                       aria-checked={editType === option.value}
                       disabled={locked}
                       title={locked ? "Booked with Upaya, so it stays a delivery" : undefined}
-                      onClick={() => setEditType(option.value)}
+                      onClick={() => {
+                        setEditType(option.value);
+                        // A walk-in or Yango order was handed over; as Self it's on its way with our staff.
+                        const wasHandedOver = orderTypeOf(editing) === "walkin" || orderTypeOf(editing) === "yango";
+                        if (option.value === "self" && wasHandedOver && editForm.deliveryStatus === "DELIVERED") {
+                          setEditForm(f => ({ ...f, deliveryStatus: "IN_PROCESS" }));
+                        } else if (option.value === orderTypeOf(editing)) {
+                          setEditForm(f => ({ ...f, deliveryStatus: initialEdit.deliveryStatus }));
+                        }
+                      }}
                       className={cn("px-2 py-1.5 text-xs font-semibold rounded-lg transition-all disabled:opacity-40", editType === option.value ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground")}
                     >
                       {option.label}
@@ -1487,6 +1519,8 @@ export default function CustomersPage() {
                 <p className="text-[12px] text-muted-foreground">
                   {editType === "delivery"
                     ? "Becomes a delivery: add the address, delivery charge and COD below."
+                    : editType === "self"
+                    ? "Becomes Self delivery: our staff take it and collect the whole total at the door, with no delivery charge."
                     : `Becomes ${editType === "yango" ? "a Yango order" : "a walk-in"}: paid and handed over, with no delivery charge or COD.`}
                 </p>
               )}
@@ -1522,7 +1556,7 @@ export default function CustomersPage() {
           )}
           <div className="space-y-1.5">
             <label htmlFor="edit-cod" className="text-xs font-semibold text-muted-foreground">COD amount (Rs.)</label>
-            <input id="edit-cod" disabled={editType !== "delivery"} type="number" inputMode="decimal" min={0} step="0.01" value={editForm.codAmount} onChange={setField("codAmount")} className={fieldClass} />
+            <input id="edit-cod" disabled={editType !== "delivery" && !(editType === "self" && editing !== null && orderTypeOf(editing) === "self")} type="number" inputMode="decimal" min={0} step="0.01" value={editForm.codAmount} onChange={setField("codAmount")} className={fieldClass} />
             {editing && editing.kind !== "pr" && (editing.paymentMethod !== "COD" || editing.paymentStatus === "PAID") && (
               <p className="text-[12px] text-muted-foreground">
                 {editing.paymentMethod === "QR" ? "Paid by QR" : editing.paymentMethod === "CASH" ? "Paid at the till" : "Fully paid"}, so 0 to collect. Type an amount if the rider still has to collect something: the order becomes {editing.paymentMethod === "COD" ? "unpaid" : "part paid, cash on delivery"}.
@@ -1582,6 +1616,17 @@ export default function CustomersPage() {
         <ReceiptDialog open onClose={() => setReceiptSales([])} sales={receiptSales} store={store} />
       )}
       <RecentlyDeletedDialog open={trashOpen} onClose={() => setTrashOpen(false)} onRestored={() => refetch({ quiet: true })} />
+      {moveFutureOpen && selectedVisible.length > 0 && (
+        <MoveToFutureDialog
+          open={moveFutureOpen}
+          onClose={() => setMoveFutureOpen(false)}
+          orders={selectedVisible}
+          onMoved={async () => {
+            setSelectedIds(new Set());
+            await Promise.all([refetch(), future.reload()]);
+          }}
+        />
+      )}
       {packingOpen && selectedVisible.length > 0 && (
         <PackingListDialog open={packingOpen} onClose={() => setPackingOpen(false)} orders={selectedVisible} />
       )}

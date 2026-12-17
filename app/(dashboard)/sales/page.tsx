@@ -40,7 +40,8 @@ const pickAxes = (p: { variants: { size: string; color: string }[] }) => {
   return sizes && colours ? "colour and size" : colours ? "colour" : "size";
 };
 import type { ActionResult, Product, Sale } from "@/lib/types";
-import { formatNepal, formatNepalDate, nepalDayKey, nepalTodayKey } from "@/lib/nepalTime";
+import { formatNepal, formatNepalDate, nepalDayKey } from "@/lib/nepalTime";
+import { useNepalToday } from "@/lib/useNepalToday";
 
 interface CartItem {
   productId: string;
@@ -678,7 +679,8 @@ export default function SalesPage() {
   };
 
   // Today's sales for the header (Nepal date), without delivery, as on the Dashboard.
-  const today = nepalTodayKey();
+  // Moves on at Nepal midnight even when the POS stays open overnight.
+  const today = useNepalToday();
   const todaySales = sales.filter(s => nepalDayKey(s.createdAt) === today);
   const todayTotal = todaySales.filter(countsAsSale).reduce((sum, s) => sum + saleRevenue(s), 0);
   // Anyone can hide or show "Orders today" and "Sales today" with the eye, so customers at the counter

@@ -499,8 +499,8 @@ export async function updateSaleDetails(saleId: string, data: {
   courierArea?: { areaId: number; locationId: number; title: string } | null;
   /** Upaya door to door (3) or door to branch (9). Not changeable once booked. */
   courierServiceId?: number;
-  /** Change what kind of order it is: a delivery, a walk-in at the studio, or sent with Yango. */
-  orderType?: "delivery" | "walkin" | "yango";
+  /** Change what kind of order it is: a delivery, a walk-in at the studio, sent with Yango, or taken by our own staff (Self). */
+  orderType?: "delivery" | "walkin" | "yango" | "self";
 }) {
   return guarded("Could not save this order.", async () => {
     let area = data.courierArea;
@@ -533,8 +533,10 @@ export async function updateSaleDetails(saleId: string, data: {
 
     // A new order type: the money and delivery details follow it, as in the POS.
     let typePaid = false;
+    // Became Self: our staff collect the whole total at the door, as in the POS.
+    let typeSelf = false;
     if (data.orderType) {
-      if (!["delivery", "walkin", "yango"].includes(data.orderType)) throw new UserError("Unknown order type.");
+      if (!["delivery", "walkin", "yango", "self"].includes(data.orderType)) throw new UserError("Unknown order type.");
       if (current.kind === "pr") throw new UserError("A PR order keeps its type.");
       if (data.orderType !== "delivery" && current.courierTrackingCode) {
         throw new UserError("This order is booked with Upaya, so it stays a delivery. Cancel the Upaya booking first.");
@@ -547,6 +549,22 @@ export async function updateSaleDetails(saleId: string, data: {
           deliveryVia: null,
           // Cash is for walk-ins; already paid becomes paid (QR), unless a COD amount is typed.
           ...(current.paymentMethod === PaymentMethod.CASH && !(data.codAmount && data.codAmount > 0) && { paymentMethod: PaymentMethod.QR }),
+        };
+      } else if (data.orderType === "self") {
+        const address = data.customerAddress ?? current.customerAddress ?? "";
+        const phone = data.customerPhone ?? current.customerPhone ?? "";
+        if (!phone.trim()) throw new UserError("Phone number is required for Self delivery.");
+        if (!address.trim()) throw new UserError("Delivery address is required for Self delivery.");
+        typeSelf = true;
+        area = null;
+        data = {
+          ...data,
+          deliveryVia: SELF_DELIVERY,
+          deliveryAmount: 0,
+          // Set to the order total in the save below, after any item changes.
+          codAmount: undefined,
+          courierArea: null,
+          paymentMethod: PaymentMethod.COD,
         };
       } else {
         // Walk-in or Yango: paid at the studio and handed over, nothing to collect.
@@ -619,7 +637,12 @@ export async function updateSaleDetails(saleId: string, data: {
         const moved = (edit.goods - discount) - (edit.goodsBefore - current.discount);
         money = { discount, totalAmount: current.kind === "pr" ? 0 : Math.max(0, Math.round((current.totalAmount + moved) * 100) / 100) };
       }
-      const paymentStatus = paymentStatusFor(money.totalAmount ?? current.totalAmount);
+      const orderTotal = money.totalAmount ?? current.totalAmount;
+      // Self: the whole total is collected at the door, so it's paid once delivered.
+      const paymentStatus = typeSelf
+        ? (finalStatus === DeliveryStatus.DELIVERED ? PaymentStatus.PAID : PaymentStatus.UNPAID)
+        : paymentStatusFor(orderTotal);
+      if (typeSelf) data = { ...data, codAmount: orderTotal };
       await tx.sale.update({
       where: { id: saleId, storeId: tenant.storeId },
       data: {

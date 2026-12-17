@@ -2,7 +2,8 @@ import type { MetadataRoute } from "next";
 
 /**
  * Lets Karmify be installed on a phone or computer as its own app: its name,
- * icon, and opening full-screen (no browser bars) on the dashboard.
+ * icon, and opening full-screen (no browser bars) on the POS.
+ * `id` stays "/dashboard": it's what phones know the installed app by, so changing it would make a second app.
  * The icons are made from the black "K" logo (public/icons, app/icon.png, app/apple-icon.png;
  * public/icons/badge-96.png is the white K for notifications).
  */
@@ -12,7 +13,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "Karmify",
     short_name: "Karmify",
     description: "Orders, stock and sales for Karmalu.",
-    start_url: "/dashboard",
+    start_url: "/sales",
     scope: "/",
     display: "standalone",
     // The page background and the top bar, so the splash screen and status bar match the app.
